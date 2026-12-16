@@ -58,3 +58,7 @@ Any config field can be overridden as `section.key=value`. Rerunning a command w
 | `src/attentive_mamba/{frontend,encoder,ctc,data,train,evaluate}.py` | recogniser |
 | `docs/` | paper analysis, architecture, plan, progress and results |
 | `experiments/legacy/` | the starter's external adapter, kept for reference; not the paper's design |
+
+## License
+
+MIT, see [LICENSE](LICENSE). The official Mamba code is not included here; it is installed as the `mamba-ssm` dependency under its own license (Apache 2.0).
