@@ -1,0 +1,18 @@
+# Conformer (S) width, heads and expansion; 18 layers instead of 16 to match ~9.7M parameters.
+model:
+  architecture: conformer
+  d_model: 144
+  n_layers: 18
+  n_heads: 4
+  ffn_mult: 4
+  conv_kernel: 31
+  norm: layernorm
+  dropout: 0.1
+audio:
+  feature_type: log_mel
+  n_mels: 80
+  subsampling: conv2d_4x
+data:
+  root: /data/librispeech/LibriSpeech
+  train: [train-clean-100]
+  valid: [dev-clean]

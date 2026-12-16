@@ -1,4 +1,6 @@
-"""Uni/bidirectional Mamba2-family encoder: x + dropout(mixer(norm(x))) per layer."""
+"""Uni/bidirectional Mamba2-family encoder: x + dropout(mixer(norm(x))) per layer.
+
+The Transformer and Conformer baselines replace the layers and keep everything else."""
 
 from __future__ import annotations
 
@@ -8,6 +10,7 @@ import torch
 from torch import nn
 from torch.utils.checkpoint import checkpoint
 
+from .attention_baselines import ConformerLayer, TransformerLayer, sinusoids
 from .config import ModelConfig
 from .frontend import lengths_to_padding_mask
 
@@ -101,18 +104,29 @@ class EncoderLayer(nn.Module):
         return x.masked_fill(pad, 0)
 
 
+def build_layer(cfg: ModelConfig, index: int) -> nn.Module:
+    if cfg.architecture not in ("transformer", "conformer"):
+        return EncoderLayer(cfg, index)
+    if not cfg.bidirectional:
+        raise ValueError(f"the {cfg.architecture} baseline is implemented for full context only")
+    return TransformerLayer(cfg) if cfg.architecture == "transformer" else ConformerLayer(cfg)
+
+
 class Encoder(nn.Module):
     """(B, T, d_model), (B,) lengths -> (B, T, d_model). Output at valid frames ignores padding."""
 
     def __init__(self, cfg: ModelConfig):
         super().__init__()
-        self.layers = nn.ModuleList(EncoderLayer(cfg, i) for i in range(cfg.n_layers))
+        self.layers = nn.ModuleList(build_layer(cfg, i) for i in range(cfg.n_layers))
         self.norm = {"rmsnorm": nn.RMSNorm, "layernorm": nn.LayerNorm}[cfg.norm](cfg.d_model, eps=1e-5)
         self.dropout = nn.Dropout(cfg.dropout)
         self.grad_checkpoint = cfg.grad_checkpoint
+        self.absolute_positions = cfg.architecture == "transformer"
 
     def forward(self, x, lengths):
         pad = lengths_to_padding_mask(lengths, x.shape[1])[..., None]
+        if self.absolute_positions:
+            x = x * x.shape[-1] ** 0.5 + sinusoids(torch.arange(x.shape[1], device=x.device), x.shape[-1]).to(x.dtype)
         x = self.dropout(x).masked_fill(pad, 0)
         for layer in self.layers:
             if self.grad_checkpoint and self.training:

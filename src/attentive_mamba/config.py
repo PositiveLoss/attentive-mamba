@@ -12,7 +12,7 @@ import yaml
 
 @dc.dataclass
 class ModelConfig:
-    architecture: str = "attentive_mamba"  # attentive_mamba | mamba2
+    architecture: str = "attentive_mamba"  # attentive_mamba | mamba2 | transformer | conformer
     d_model: int = 256
     n_layers: int = 18
     d_state: int = 64
@@ -29,6 +29,8 @@ class ModelConfig:
     norm: str = "rmsnorm"  # (A5) rmsnorm | layernorm
     implementation: str = "optimized"  # optimized (CUDA) | reference (any device, slow)
     grad_checkpoint: bool = False
+    n_heads: int = 4  # transformer and conformer baselines only
+    conv_kernel: int = 31  # conformer baseline only
 
 
 @dc.dataclass

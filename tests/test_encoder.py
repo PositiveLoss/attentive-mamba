@@ -19,6 +19,7 @@ MODES = (
     [dict(bidirectional=False)]
     + [dict(bidirectional_mode=m) for m in ("shared", "separate", "alternate")]
     + [dict(bidirectional_merge="concat"), dict(ffn_mult=4), dict(norm="layernorm"), dict(architecture="mamba2")]
+    + [dict(architecture=a, ffn_mult=4, norm="layernorm") for a in ("transformer", "conformer")]
 )
 
 
@@ -50,6 +51,30 @@ def test_directionality(bidirectional, sees_future):
     enc(x, torch.tensor([20]))[0, 8].sum().backward()
     assert grad(x)[0, 8].abs().sum() > 0
     assert bool(grad(x)[0, 9:].abs().sum() > 0) == sees_future
+
+
+@pytest.mark.parametrize("arch", ["transformer", "conformer"])
+def test_attention_baselines_see_full_context(arch):
+    from attentive_mamba.encoder import Encoder
+
+    enc = Encoder(small(architecture=arch, ffn_mult=4).model).eval()
+    x = torch.randn(1, 20, 32, requires_grad=True)
+    enc(x, torch.tensor([20]))[0, 8].sum().backward()
+    assert (grad(x)[0].abs().sum(-1) > 0).all()
+
+
+def test_relative_scores_match_definition():
+    from attentive_mamba.attention_baselines import SelfAttention, sinusoids
+
+    m = SelfAttention(small().model, relative=True)
+    torch.nn.init.normal_(m.v)
+    q = torch.randn(2, 4, 7, 8)
+    s = m.relative_scores(q)
+    for t in range(7):
+        for j in range(7):
+            r = m.pos(sinusoids(torch.tensor([t - j]), 32)).view(4, 8)
+            e = ((q[:, :, t] + m.v[:, 0]) * r).sum(-1) / 8**0.5
+            torch.testing.assert_close(s[:, :, t, j], e, rtol=1e-4, atol=1e-5)
 
 
 def test_shared_bidirectional_adds_no_parameters():
