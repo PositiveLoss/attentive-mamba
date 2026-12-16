@@ -7,9 +7,19 @@ Last updated 2026-12-16.
 - Attention operator, pure-PyTorch Mamba2 oracle, native AttentiveMamba2, fused Triton attention.
 - Bidirectional encoder, log-Mel frontend, CTC training, evaluation, DDP, checkpoint recovery.
 - Block and model benchmarks.
+- Six-model ablation and three-seed repeat of the main comparison on train-clean-100.
 
-## Running
-- Seeds 1 and 2 of `attentive_w4_bi` and `mamba2_bi` (`experiments/run_seeds.sh`).
+## Main result: attention against plain Mamba2, three seeds
+LibriSpeech train-clean-100, 30 epochs, bidirectional, w = 4. WER in %, greedy CTC, no language model. Recompute with `experiments/seed_stats.py`.
+
+| Set | Attentive seeds 0/1/2 | mean ± sd | Mamba2 seeds 0/1/2 | mean ± sd | Difference | Relative | Welch t (df) |
+|---|---|---|---|---|---|---|---|
+| dev-clean | 16.67 / 17.16 / 16.02 | 16.62 ± 0.57 | 17.94 / 17.71 / 17.55 | 17.73 ± 0.20 | -1.11 | -6.3% | -3.2 (2.5) |
+| dev-other | 38.80 / 39.01 / 37.67 | 38.49 ± 0.72 | 40.16 / 39.68 / 39.64 | 39.83 ± 0.29 | -1.33 | -3.3% | -3.0 (2.6) |
+| test-clean | 17.10 / 17.61 / 16.36 | 17.02 ± 0.63 | 18.53 / 18.19 / 18.10 | 18.28 ± 0.23 | -1.25 | -6.9% | -3.3 (2.5) |
+| test-other | 39.46 / 39.97 / 39.11 | 39.51 ± 0.43 | 41.46 / 40.88 / 40.98 | 41.11 ± 0.31 | -1.59 | -3.9% | -5.2 (3.6) |
+
+Every attentive run beats every Mamba2 run on all four sets. With three seeds the evidence is still modest: two-sided Welch p is about 0.06-0.07 on dev-clean, dev-other and test-clean, and 0.009 on test-other (uncorrected; the four sets are not independent).
 
 ## Ablation: LibriSpeech train-clean-100, 30 epochs, seed 0
 WER in %, greedy CTC, no language model, checkpoint with the best dev-clean WER.
@@ -34,16 +44,9 @@ WER in %, greedy CTC, no language model, checkpoint with the best dev-clean WER.
 ## Hardware and software
 2 x RTX 3090 (24 GB), driver 595.99.02, 24 CPU threads, 125 GB RAM. Python 3.12, torch 2.7.1+cu126, triton 3.3.1, mamba-ssm 2.3.2.post1, causal-conv1d 1.7.0.
 
-## Tests (2026-12-16)
-| Files | Result |
-|---|---|
-| attention, causality, gradients | 90 passed |
-| Mamba2 parity, IEEE float32 | 53 passed |
-| Mamba2 parity, default TF32 | 53 passed |
-| encoder, CTC, data | 17 passed |
-| DDP gradient = single-GPU gradient | 1 passed |
-
-These ran in separate sessions; one run of the whole suite is still to do once the GPUs are free.
+## Tests (2026-12-16, after all training)
+- Whole suite in one run, IEEE float32 matmuls: 161 passed (attention, causality, gradients, Mamba2 parity, encoder/CTC/data, two-GPU DDP).
+- Mamba2 parity with the default TF32 matmuls: 53 passed.
 
 Training gates:
 - Overfit 32 dev-clean utterances: 0 errors in 480 words on the trained ones. (The logged 22% WER includes two clips over 17 s that training filtered out.)
