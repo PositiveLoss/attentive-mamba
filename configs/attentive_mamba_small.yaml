@@ -1,0 +1,18 @@
+# Table 1, attMamba (S). Keys the paper does not specify keep the defaults in config.py (marked A#).
+model:
+  architecture: attentive_mamba
+  d_model: 256
+  n_layers: 18
+  d_state: 64
+  expand: 2
+  attention_window: 4
+  dropout: 0.1
+  bidirectional: true
+audio:
+  feature_type: log_mel
+  n_mels: 80
+  subsampling: conv2d_4x
+data:
+  root: /data/librispeech/LibriSpeech
+  train: [train-clean-100]
+  valid: [dev-clean]
