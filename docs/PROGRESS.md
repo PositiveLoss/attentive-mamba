@@ -9,7 +9,23 @@ Last updated 2026-12-16.
 - Block and model benchmarks.
 
 ## Running
-- Six-model ablation on train-clean-100 (`experiments/run_ablation.sh`, 30 epochs, one seed each). WER, latency and RTF table to be added from `experiments/summarize.py` when it ends.
+- Seeds 1 and 2 of `attentive_w4_bi` and `mamba2_bi` (`experiments/run_seeds.sh`).
+
+## Ablation: LibriSpeech train-clean-100, 30 epochs, seed 0
+WER in %, greedy CTC, no language model, checkpoint with the best dev-clean WER.
+
+| Run | Params (M) | Size fp32 (MB) | dev-clean | dev-other | test-clean | test-other | Train audio-s/s | Train peak GiB | Latency p50 / p95 ms | RTF |
+|---|---|---|---|---|---|---|---|---|---|---|
+| attentive_w2_bi | 9.69 | 38.8 | 17.26 | 39.24 | 17.85 | 40.51 | 1869 | 3.9 | 29.9 / 30.6 | 0.00385 |
+| attentive_w4_bi | 9.76 | 39.0 | 16.67 | 38.80 | 17.10 | 39.46 | 1635 | 3.9 | 29.6 / 30.0 | 0.00379 |
+| attentive_w4_uni | 9.76 | 39.0 | 22.44 | 46.18 | 23.00 | 47.25 | 2892 | 2.4 | 26.1 / 27.0 | 0.00337 |
+| attentive_w8_bi | 9.90 | 39.6 | 16.91 | 38.48 | 17.27 | 39.38 | 1715 | 3.9 | 29.7 / 30.3 | 0.00382 |
+| mamba2_bi | 9.68 | 38.7 | 17.94 | 40.16 | 18.53 | 41.46 | 3024 | 3.1 | 27.2 / 27.7 | 0.00349 |
+| mamba2_uni | 9.68 | 38.7 | 23.02 | 46.49 | 23.70 | 47.87 | 3774 | 2.0 | 23.5 / 23.8 | 0.00301 |
+
+- One seed per row, so small differences (w=4 against w=8, the two unidirectional models) are not conclusive.
+- Training speeds in this table are not comparable between rows: the runs used two cards that throttled differently. Same card (GPU 1), real data, two alternating runs each: attentive w=4 2296, Mamba2 3195 audio-s/s, i.e. attention is about 28% slower.
+- Trained on 100 h, so these numbers are not comparable with the paper's (960 h).
 
 ## Not done
 - LibriSpeech-960 training. Published WERs are **not reproduced**, and the published model size cannot be matched from the paper.
