@@ -1,72 +1,60 @@
-# Attentive Mamba (research implementation)
+# Attentive Mamba
 
-A PyTorch reference implementation of the channel-wise causal local attention in
-Chien et al., *Attentive Mamba: Channel-wise Local Attention for Speech Recognition*,
-Interspeech 2026, DOI: 10.21437/Interspeech.2026-1708.
+Implementation of the block from Chien et al., *Attentive Mamba: Channel-wise Local Attention for Speech Recognition* (Interspeech 2026), with a CTC speech recogniser, baselines and dual-GPU training.
 
-## Important implementation status
+The local attention replaces the causal convolution **inside** the official Mamba2 block. Everything else in the block, including the CUDA SSD scan, is the official `mamba_ssm` code.
 
-This first milestone implements and tests the paper's Eq. (4)-(5) attention
-operator exactly at the mathematical level:
-
-1. independent depth-wise causal convolutions produce Q, K and V;
-2. each query attends to the previous `window` keys using the full feature-vector
-   dot product divided by `sqrt(channels)`;
-3. the resulting weighted value vector is returned as the context representation.
-
-It also provides a bidirectional encoder wrapper and an **experimental composition**
-with the official `mamba_ssm.Mamba2` module.
-
-**The Mamba2 composition is not yet a faithful internal replacement of Mamba2's
-`conv1d` pathway.** The paper places attention inside the Mamba2 block, after its
-input projection and before splitting the SSM input/B/C streams. The public Mamba2
-class hardcodes that path (and its fused kernel assumes a convolution weight).
-This package deliberately labels the current wrapper as an integration baseline,
-rather than claiming paper-exact reproduction. The next engineering step is a
-version-pinned Mamba2 block fork that preserves the official SSD scan but swaps
-the internal local aggregator.
+**Status:** the architecture is implemented and verified. The published WERs are **not** reproduced; see [docs/PROGRESS.md](docs/PROGRESS.md) for what was run and [docs/PAPER_ANALYSIS.md](docs/PAPER_ANALYSIS.md) for what the paper leaves open, including parameter counts that its description cannot account for.
 
 ## Install
 
-```bash
-pip install -e ".[test]"
-pytest -q
-```
-
-For the optional official Mamba2 integration (CUDA/Linux and compatible PyTorch,
-CUDA, Triton and causal-conv1d versions are generally required):
+Linux, NVIDIA GPU, [uv](https://docs.astral.sh/uv/):
 
 ```bash
-pip install -e ".[mamba,test]"
+scripts/setup_environment.sh   # Python 3.12, torch 2.7.1+cu126, mamba-ssm 2.3.2.post1, causal-conv1d 1.7.0
+.venv/bin/python -m pytest -q
+ATTMAMBA_TEST_TF32=1 .venv/bin/python -m pytest -q tests/test_mamba2_parity.py   # default matmul mode
 ```
 
-## Quick start
+Versions are pinned because the prebuilt Mamba wheels only load with torch 2.7. CUDA and two-GPU tests skip themselves when the hardware is missing.
+
+## Use the block
 
 ```python
 import torch
-from attentive_mamba import ChannelWiseLocalAttention
+from attentive_mamba import AttentiveMamba2, Mamba2Reference
 
-x = torch.randn(2, 100, 256)  # batch, time, channels
-layer = ChannelWiseLocalAttention(channels=256, window=4)
-y = layer(x)
-assert y.shape == x.shape
+block = AttentiveMamba2(d_model=256, d_state=64, expand=2, window=4).cuda()
+y = block(torch.randn(2, 400, 256, device="cuda"))   # (batch, time, d_model), causal
+
+oracle = Mamba2Reference(256, window=4).double()     # pure PyTorch, CPU, same state_dict
+oracle.load_state_dict(block.state_dict())
 ```
 
-## Paper settings
+The block is causal. `encoder.py` makes it bidirectional.
 
-The small Attentive Mamba configuration reported in Table 1 uses 18 encoder
-layers, hidden size 256, expansion 2, SSM state size 64, local attention window
-4, and dropout 0.1. The paper uses 80-bin log-Mel features and two stride-2
-2-D convolutional subsampling layers. This repository currently implements the
-attention and encoder building blocks, not a complete LibriSpeech training recipe.
+## Train and evaluate
 
-## Tests
+Download LibriSpeech from https://www.openslr.org/12 and set `data.root` to the `LibriSpeech` directory.
 
-The test suite checks:
-- shape and finite outputs;
-- causality (future frames cannot affect past outputs);
-- exact agreement with a slow explicit reference implementation;
-- gradient propagation;
-- bidirectional output shape.
+```bash
+scripts/train_single_gpu.sh configs/attentive_mamba_small.yaml runs/att data.root=/path/LibriSpeech
+scripts/train_ddp.sh        configs/attentive_mamba_small.yaml runs/att2 "data.train=[train-clean-100,train-clean-360,train-other-500]"
+scripts/evaluate.sh runs/att          # WER, latency, RTF -> runs/att/eval.json
+experiments/run_ablation.sh           # six models on train-clean-100, one per GPU
+scripts/benchmark.sh                  # speed and memory tables
+tensorboard --logdir runs
+```
 
-No claim of WER reproduction is made.
+Any config field can be overridden as `section.key=value`. Rerunning a command with the same output directory resumes it, mid-epoch if needed.
+
+## Layout
+
+| Path | Content |
+|---|---|
+| `src/attentive_mamba/attention.py`, `causal_conv.py` | Eqs. 4-5, reference and portable backends |
+| `src/attentive_mamba/triton_attention.py` | fused CUDA forward and backward |
+| `src/attentive_mamba/mamba2.py` / `mamba2_reference.py` | native block / pure-PyTorch oracle |
+| `src/attentive_mamba/{frontend,encoder,ctc,data,train,evaluate}.py` | recogniser |
+| `docs/` | paper analysis, architecture, plan, progress and results |
+| `experiments/legacy/` | the starter's external adapter, kept for reference; not the paper's design |

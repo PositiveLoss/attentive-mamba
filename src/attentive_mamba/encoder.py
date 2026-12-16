@@ -1,61 +1,102 @@
+"""Uni/bidirectional Mamba2-family encoder: x + dropout(mixer(norm(x))) per layer."""
 from __future__ import annotations
 
 import torch
 from torch import nn
-from .attention import ChannelWiseLocalAttention
+from torch.utils.checkpoint import checkpoint
+
+from .config import ModelConfig
+from .frontend import lengths_to_padding_mask
 
 
-class AttentiveEncoderLayer(nn.Module):
-    """Residual attention layer for reference experiments, not the full SSM block."""
+def build_mixer(cfg: ModelConfig) -> nn.Module:
+    common = dict(d_state=cfg.d_state, expand=cfg.expand, headdim=cfg.headdim)
+    attentive = {"attentive_mamba": True, "mamba2": False}[cfg.architecture]
+    if cfg.implementation == "reference":
+        from .mamba2_reference import Mamba2Reference
+        return Mamba2Reference(cfg.d_model, d_conv=cfg.d_conv, window=cfg.attention_window,
+                               local_mixer="attention" if attentive else "conv",
+                               post_activation=cfg.post_activation if attentive else "silu", **common)
+    if attentive:
+        from .mamba2 import AttentiveMamba2
+        return AttentiveMamba2(cfg.d_model, d_conv=cfg.d_conv, window=cfg.attention_window,
+                               post_activation=cfg.post_activation, **common)
+    from mamba_ssm import Mamba2
+    return Mamba2(cfg.d_model, d_conv=cfg.d_conv or 4, **common)
 
-    def __init__(self, d_model: int, window: int = 4, dropout: float = 0.1):
+
+def reverse_valid(x: torch.Tensor, lengths: torch.Tensor) -> torch.Tensor:
+    """Reverse each sequence within its own length; padding stays on the right. Self-inverse."""
+    t = torch.arange(x.shape[1], device=x.device)[None]
+    idx = torch.where(t < lengths[:, None], lengths[:, None] - 1 - t, t)
+    return x.gather(1, idx[..., None].expand_as(x))
+
+
+class EncoderLayer(nn.Module):
+    """Bidirectional modes (the paper only says "bidirectional"):
+
+    shared:    one mixer runs on x and on reversed x. Parameter count equals unidirectional,
+               as Table 4 reports (18.7M -> 18.7M).
+    separate:  two mixers per layer.
+    alternate: one mixer per layer, direction flips every layer.
+    """
+
+    def __init__(self, cfg: ModelConfig, index: int):
         super().__init__()
-        self.norm = nn.LayerNorm(d_model)
-        self.attention = ChannelWiseLocalAttention(d_model, window=window)
-        self.dropout = nn.Dropout(dropout)
-        self.ffn_norm = nn.LayerNorm(d_model)
-        self.ffn = nn.Sequential(
-            nn.Linear(d_model, 4 * d_model),
-            nn.GELU(),
-            nn.Dropout(dropout),
-            nn.Linear(4 * d_model, d_model),
-        )
+        if cfg.bidirectional_mode not in ("shared", "separate", "alternate") or \
+                cfg.bidirectional_merge not in ("add", "concat"):
+            raise ValueError("unknown bidirectional configuration")
+        norm = {"rmsnorm": nn.RMSNorm, "layernorm": nn.LayerNorm}[cfg.norm]
+        self.mode = cfg.bidirectional_mode if cfg.bidirectional else "forward"
+        self.backward_only = self.mode == "alternate" and index % 2 == 1
+        self.norm = norm(cfg.d_model, eps=1e-5)
+        self.mixer = build_mixer(cfg)
+        self.mixer_bwd = build_mixer(cfg) if self.mode == "separate" else None
+        both = self.mode in ("shared", "separate")
+        self.merge = nn.Linear(2 * cfg.d_model, cfg.d_model) if both and cfg.bidirectional_merge == "concat" else None
+        self.dropout = nn.Dropout(cfg.dropout)
+        self.ffn = None
+        if cfg.ffn_mult:
+            self.ffn = nn.Sequential(norm(cfg.d_model, eps=1e-5), nn.Linear(cfg.d_model, cfg.ffn_mult * cfg.d_model),
+                                     nn.SiLU(), nn.Dropout(cfg.dropout),
+                                     nn.Linear(cfg.ffn_mult * cfg.d_model, cfg.d_model), nn.Dropout(cfg.dropout))
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x = x + self.dropout(self.attention(self.norm(x)))
-        x = x + self.dropout(self.ffn(self.ffn_norm(x)))
-        return x
+    def mix(self, x, lengths):
+        if self.mode == "forward" or (self.mode == "alternate" and not self.backward_only):
+            return self.mixer(x)
+        r = reverse_valid(x, lengths)
+        if self.mode == "alternate":
+            return reverse_valid(self.mixer(r), lengths)
+        if self.mode == "shared":
+            f, b = self.mixer(torch.cat([x, r])).chunk(2)
+        else:
+            f, b = self.mixer(x), self.mixer_bwd(r)
+        b = reverse_valid(b, lengths)
+        return f + b if self.merge is None else self.merge(torch.cat([f, b], -1))
+
+    def forward(self, x, lengths, pad):
+        x = x + self.dropout(self.mix(self.norm(x), lengths))
+        if self.ffn is not None:
+            x = x + self.ffn(x)
+        return x.masked_fill(pad, 0)
 
 
-class BidirectionalAttentiveEncoder(nn.Module):
-    """Two directional stacks; reverse the sequence for the backward stack."""
+class Encoder(nn.Module):
+    """(B, T, d_model), (B,) lengths -> (B, T, d_model). Output at valid frames ignores padding."""
 
-    def __init__(
-        self,
-        d_model: int,
-        num_layers: int = 18,
-        window: int = 4,
-        dropout: float = 0.1,
-    ):
+    def __init__(self, cfg: ModelConfig):
         super().__init__()
-        if num_layers < 1:
-            raise ValueError("num_layers must be >= 1")
-        self.forward_layers = nn.ModuleList([
-            AttentiveEncoderLayer(d_model, window, dropout)
-            for _ in range(num_layers)
-        ])
-        self.backward_layers = nn.ModuleList([
-            AttentiveEncoderLayer(d_model, window, dropout)
-            for _ in range(num_layers)
-        ])
-        self.merge = nn.Linear(2 * d_model, d_model)
+        self.layers = nn.ModuleList(EncoderLayer(cfg, i) for i in range(cfg.n_layers))
+        self.norm = {"rmsnorm": nn.RMSNorm, "layernorm": nn.LayerNorm}[cfg.norm](cfg.d_model, eps=1e-5)
+        self.dropout = nn.Dropout(cfg.dropout)
+        self.grad_checkpoint = cfg.grad_checkpoint
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        f = x
-        for layer in self.forward_layers:
-            f = layer(f)
-        b = torch.flip(x, dims=[1])
-        for layer in self.backward_layers:
-            b = layer(b)
-        b = torch.flip(b, dims=[1])
-        return self.merge(torch.cat([f, b], dim=-1))
+    def forward(self, x, lengths):
+        pad = lengths_to_padding_mask(lengths, x.shape[1])[..., None]
+        x = self.dropout(x).masked_fill(pad, 0)
+        for layer in self.layers:
+            if self.grad_checkpoint and self.training:
+                x = checkpoint(layer, x, lengths, pad, use_reentrant=False)
+            else:
+                x = layer(x, lengths, pad)
+        return self.norm(x)

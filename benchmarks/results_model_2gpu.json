@@ -1,0 +1,162 @@
+[
+ {
+  "world": 2,
+  "batch_per_gpu": 8,
+  "seconds": 12,
+  "precision": "bf16",
+  "architecture": "attentive_mamba",
+  "step_ms": 89.72680466661889,
+  "audio_sec_per_sec": 2139.828791556531,
+  "peak_gib": 1.226494312286377
+ },
+ {
+  "world": 2,
+  "batch_per_gpu": 16,
+  "seconds": 12,
+  "precision": "bf16",
+  "architecture": "attentive_mamba",
+  "step_ms": 97.90662686664291,
+  "audio_sec_per_sec": 3922.104277201179,
+  "peak_gib": 1.9494585990905762
+ },
+ {
+  "world": 2,
+  "batch_per_gpu": 64,
+  "seconds": 12,
+  "precision": "bf16",
+  "architecture": "attentive_mamba",
+  "step_ms": 354.40810673335363,
+  "audio_sec_per_sec": 4333.98664087456,
+  "peak_gib": 7.0749006271362305
+ },
+ {
+  "world": 2,
+  "batch_per_gpu": 96,
+  "seconds": 12,
+  "precision": "bf16",
+  "architecture": "attentive_mamba",
+  "step_ms": 548.5042455333314,
+  "audio_sec_per_sec": 4200.514433137584,
+  "peak_gib": 10.511996269226074
+ },
+ {
+  "world": 2,
+  "batch_per_gpu": 32,
+  "seconds": 3,
+  "precision": "bf16",
+  "architecture": "attentive_mamba",
+  "step_ms": 90.30274446661981,
+  "audio_sec_per_sec": 2126.181226651116,
+  "peak_gib": 1.08673095703125
+ },
+ {
+  "world": 2,
+  "batch_per_gpu": 32,
+  "seconds": 6,
+  "precision": "bf16",
+  "architecture": "attentive_mamba",
+  "step_ms": 101.50006179998552,
+  "audio_sec_per_sec": 3783.248928032227,
+  "peak_gib": 1.9197406768798828
+ },
+ {
+  "world": 2,
+  "batch_per_gpu": 32,
+  "seconds": 24,
+  "precision": "bf16",
+  "architecture": "attentive_mamba",
+  "step_ms": 367.7965438000077,
+  "audio_sec_per_sec": 4176.221951762582,
+  "peak_gib": 7.033228397369385
+ },
+ {
+  "world": 2,
+  "batch_per_gpu": 8,
+  "seconds": 12,
+  "precision": "bf16",
+  "architecture": "mamba2",
+  "step_ms": 83.62529340004889,
+  "audio_sec_per_sec": 2295.9560701509927,
+  "peak_gib": 0.8715729713439941
+ },
+ {
+  "world": 2,
+  "batch_per_gpu": 16,
+  "seconds": 12,
+  "precision": "bf16",
+  "architecture": "mamba2",
+  "step_ms": 89.24062313332495,
+  "audio_sec_per_sec": 4302.9730913723715,
+  "peak_gib": 1.5630393028259277
+ },
+ {
+  "world": 2,
+  "batch_per_gpu": 64,
+  "seconds": 12,
+  "precision": "bf16",
+  "architecture": "mamba2",
+  "step_ms": 271.3166034000096,
+  "audio_sec_per_sec": 5661.282725611276,
+  "peak_gib": 5.582369804382324
+ },
+ {
+  "world": 2,
+  "batch_per_gpu": 96,
+  "seconds": 12,
+  "precision": "bf16",
+  "architecture": "mamba2",
+  "step_ms": 434.94435273332783,
+  "audio_sec_per_sec": 5297.229370886035,
+  "peak_gib": 8.269559383392334
+ },
+ {
+  "world": 2,
+  "batch_per_gpu": 32,
+  "seconds": 3,
+  "precision": "bf16",
+  "architecture": "mamba2",
+  "step_ms": 82.95092806662676,
+  "audio_sec_per_sec": 2314.6214813387537,
+  "peak_gib": 0.8979635238647461
+ },
+ {
+  "world": 2,
+  "batch_per_gpu": 32,
+  "seconds": 6,
+  "precision": "bf16",
+  "architecture": "mamba2",
+  "step_ms": 89.54319553334547,
+  "audio_sec_per_sec": 4288.433059740426,
+  "peak_gib": 1.5528922080993652
+ },
+ {
+  "world": 2,
+  "batch_per_gpu": 32,
+  "seconds": 24,
+  "precision": "bf16",
+  "architecture": "mamba2",
+  "step_ms": 278.4288184666972,
+  "audio_sec_per_sec": 5516.6703233477265,
+  "peak_gib": 5.5334906578063965
+ },
+ {
+  "world": 2,
+  "batch_per_gpu": 32,
+  "seconds": 12,
+  "precision": "bf16",
+  "architecture": "attentive_mamba",
+  "step_ms": 206.56586993336532,
+  "audio_sec_per_sec": 3717.9423698975243,
+  "peak_gib": 3.627552032470703
+ },
+ {
+  "world": 2,
+  "batch_per_gpu": 32,
+  "seconds": 12,
+  "precision": "bf16",
+  "architecture": "mamba2",
+  "step_ms": 144.88643673333476,
+  "audio_sec_per_sec": 5300.703208082295,
+  "peak_gib": 2.87880277633667
+ }
+]
