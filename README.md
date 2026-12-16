@@ -1,6 +1,6 @@
 # Attentive Mamba
 
-Implementation of the block from Chien et al., *Attentive Mamba: Channel-wise Local Attention for Speech Recognition* (Interspeech 2026), with a CTC speech recogniser, baselines and dual-GPU training.
+Implementation of the block from Chien et al., [*Attentive Mamba: Channel-wise Local Attention for Speech Recognition*](https://www.isca-archive.org/interspeech_2026/chien26_interspeech.pdf) (Interspeech 2026, [doi:10.21437/Interspeech.2026-1708](https://doi.org/10.21437/Interspeech.2026-1708)), with a CTC speech recogniser, baselines and dual-GPU training.
 
 The local attention replaces the causal convolution **inside** the official Mamba2 block. Everything else in the block, including the CUDA SSD scan, is the official `mamba_ssm` code.
 
