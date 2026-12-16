@@ -45,6 +45,12 @@ scripts/setup_environment.sh   # Python 3.12, torch 2.7.1+cu126, mamba-ssm 2.3.2
 ATTMAMBA_TEST_TF32=1 .venv/bin/python -m pytest -q tests/test_mamba2_parity.py   # default matmul mode
 ```
 
+Linting and types, configured in `pyproject.toml`:
+
+```bash
+.venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/pyright
+```
+
 Versions are pinned because the prebuilt Mamba wheels only load with torch 2.7. CUDA and two-GPU tests skip themselves when the hardware is missing.
 
 ## Use the block
@@ -54,9 +60,9 @@ import torch
 from attentive_mamba import AttentiveMamba2, Mamba2Reference
 
 block = AttentiveMamba2(d_model=256, d_state=64, expand=2, window=4).cuda()
-y = block(torch.randn(2, 400, 256, device="cuda"))   # (batch, time, d_model), causal
+y = block(torch.randn(2, 400, 256, device="cuda"))  # (batch, time, d_model), causal
 
-oracle = Mamba2Reference(256, window=4).double()     # pure PyTorch, CPU, same state_dict
+oracle = Mamba2Reference(256, window=4).double()  # pure PyTorch, CPU, same state_dict
 oracle.load_state_dict(block.state_dict())
 ```
 

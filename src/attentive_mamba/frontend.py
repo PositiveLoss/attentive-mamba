@@ -1,4 +1,5 @@
 """Log-Mel features, SpecAugment, and the two-layer stride-2 Conv2d subsampler."""
+
 from __future__ import annotations
 
 import torch
@@ -21,8 +22,9 @@ class LogMel(nn.Module):
         self.win, self.hop = round(cfg.sample_rate * cfg.win_ms / 1000), round(cfg.sample_rate * cfg.hop_ms / 1000)
         self.n_fft, self.normalize = cfg.n_fft, cfg.normalize
         self.register_buffer("window", torch.hann_window(self.win), persistent=False)
-        fb = torchaudio.functional.melscale_fbanks(cfg.n_fft // 2 + 1, 20.0, cfg.sample_rate / 2,
-                                                   cfg.n_mels, cfg.sample_rate)
+        fb = torchaudio.functional.melscale_fbanks(
+            cfg.n_fft // 2 + 1, 20.0, cfg.sample_rate / 2, cfg.n_mels, cfg.sample_rate
+        )
         self.register_buffer("fb", fb, persistent=False)
 
     def forward(self, wav, lengths):

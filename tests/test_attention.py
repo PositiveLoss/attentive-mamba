@@ -2,9 +2,10 @@ import math
 
 import pytest
 import torch
+from conftest import cuda, grad
+
 from attentive_mamba import ChannelWiseLocalAttention
 from attentive_mamba.causal_conv import CausalQKVConv
-from conftest import cuda
 
 CPU_BACKENDS = ["reference", "unfold", "offset", "sdpa"]
 
@@ -22,7 +23,7 @@ def scalar_eq4_eq5(x, weight, window):
     for t in range(T):
         js = range(max(0, t - window + 1), t + 1)
         e = [math.exp(sum((q[t, c] * k[j, c]).item() for c in range(C)) / math.sqrt(C)) for j in js]
-        for a, j in zip(e, js):
+        for a, j in zip(e, js, strict=True):
             u[t] += a / sum(e) * v[j]
     return u
 
@@ -46,7 +47,7 @@ def test_default_kernel_is_tied_to_window_and_bias_free():
 def test_fused_qkv_conv_equals_three_convs(bias):
     m = CausalQKVConv(7, 4, bias=bias).double()
     x = torch.randn(2, 9, 7, dtype=torch.float64)
-    for a, b in zip(m(x), m.forward_separate(x)):
+    for a, b in zip(m(x), m.forward_separate(x), strict=True):
         torch.testing.assert_close(a, b)
 
 
@@ -93,9 +94,19 @@ def test_rejects_bad_input():
 
 @cuda
 @pytest.mark.parametrize("backend", ["unfold", "offset", "sdpa", "triton"])
-@pytest.mark.parametrize("b,t,c,window,kernel", [
-    (2, 1, 64, 4, None), (2, 3, 64, 4, None), (3, 37, 70, 2, None), (2, 100, 640, 4, None),
-    (2, 65, 640, 8, None), (1, 50, 96, 3, None), (2, 33, 130, 5, 2), (2, 20, 64, 1, None)])
+@pytest.mark.parametrize(
+    "b,t,c,window,kernel",
+    [
+        (2, 1, 64, 4, None),
+        (2, 3, 64, 4, None),
+        (3, 37, 70, 2, None),
+        (2, 100, 640, 4, None),
+        (2, 65, 640, 8, None),
+        (1, 50, 96, 3, None),
+        (2, 33, 130, 5, 2),
+        (2, 20, 64, 1, None),
+    ],
+)
 def test_cuda_backends_match_float64_reference(backend, b, t, c, window, kernel):
     ref = ChannelWiseLocalAttention(c, window, kernel, backend="reference").cuda().double()
     opt = ChannelWiseLocalAttention(c, window, kernel, backend=backend).cuda()
@@ -106,7 +117,7 @@ def test_cuda_backends_match_float64_reference(backend, b, t, c, window, kernel)
     y, yf = ref(x), opt(xf)
     y.backward(g)
     yf.backward(g.float())
-    for a, e in [(yf, y), (xf.grad, x.grad), (opt.qkv.weight.grad, ref.qkv.weight.grad)]:
+    for a, e in [(yf, y), (grad(xf), grad(x)), (grad(opt.qkv.weight), grad(ref.qkv.weight))]:
         torch.testing.assert_close(a.double(), e, rtol=2e-5, atol=2e-5)
 
 
@@ -127,7 +138,7 @@ def test_triton_accepts_strided_half_views(dtype):
     y.backward(g)
     yd.backward(g.double())
     tol = 2e-2 if dtype == torch.bfloat16 else 4e-3
-    assert opt.qkv.weight.grad.dtype == torch.float32
-    for a, e in [(y, yd), (big.grad[..., 50:178], xd.grad), (opt.qkv.weight.grad, ref.qkv.weight.grad)]:
+    assert grad(opt.qkv.weight).dtype == torch.float32
+    for a, e in [(y, yd), (grad(big)[..., 50:178], grad(xd)), (grad(opt.qkv.weight), grad(ref.qkv.weight))]:
         assert (a.double() - e).norm() / e.norm() < tol
-    assert big.grad[..., :50].abs().sum() == 0
+    assert grad(big)[..., :50].abs().sum() == 0

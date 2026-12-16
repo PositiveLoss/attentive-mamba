@@ -2,6 +2,7 @@
 Two GPUs: torchrun --standalone --nproc_per_node=2 -m attentive_mamba.train ...
 Re-running with the same --out resumes from DIR/last.pt, mid-epoch if necessary.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -11,10 +12,12 @@ import math
 import os
 import time
 from pathlib import Path
+from typing import Any
 
 import torch
 import torch.distributed as dist
 import yaml
+from torch.amp.grad_scaler import GradScaler
 from torch.nn.parallel import DistributedDataParallel
 from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
@@ -53,7 +56,7 @@ def lr_at(step, total, t):
 
 
 @torch.no_grad()
-def evaluate(model, loader, dataset, tokenizer, amp, device, hyp_path=None):
+def evaluate(model, loader, dataset, tokenizer, amp, device, hyp_path=None) -> dict[str, Any]:
     """Greedy CTC WER over this rank's shard, summed across ranks."""
     model.eval()
     refs, hyps, ids, nll, toks = [], [], [], 0.0, 0
@@ -70,9 +73,17 @@ def evaluate(model, loader, dataset, tokenizer, amp, device, hyp_path=None):
     if dist.is_initialized():
         dist.all_reduce(stats)
     if hyp_path:
-        Path(hyp_path).write_text("".join(json.dumps(dict(id=i, ref=r, hyp=h)) + "\n" for i, r, h in zip(ids, refs, hyps)))
+        Path(hyp_path).write_text(
+            "".join(json.dumps(dict(id=i, ref=r, hyp=h)) + "\n" for i, r, h in zip(ids, refs, hyps, strict=True))
+        )
     e, w, nll, toks = stats.tolist()
-    return dict(wer=100 * e / w, errors=int(e), words=int(w), nll_per_token=nll / toks, samples=list(zip(refs, hyps))[:3])
+    return dict(
+        wer=100 * e / w,
+        errors=int(e),
+        words=int(w),
+        nll_per_token=nll / toks,
+        samples=list(zip(refs, hyps, strict=True))[:3],
+    )
 
 
 def save(path, **state):
@@ -110,23 +121,32 @@ def main():
     # Rank 0 builds cached manifests first so ranks never race on them.
     if ddp and not main_rank:
         dist.barrier()
-    train_items = [i for s in cfg.data.train for i in load_manifest(cfg.data.root, s)
-                   if cfg.data.min_seconds <= i["seconds"] <= cfg.data.max_seconds][: cfg.data.max_train_utts]
+    train_items = [
+        i
+        for s in cfg.data.train
+        for i in load_manifest(cfg.data.root, s)
+        if cfg.data.min_seconds <= i["seconds"] <= cfg.data.max_seconds
+    ][: cfg.data.max_train_utts]
     valid_items = [i for s in cfg.data.valid for i in load_manifest(cfg.data.root, s)][: cfg.data.max_valid_utts]
     if ddp and main_rank:
         dist.barrier()
     tok = build_tokenizer(cfg, out, train_items, rank)
     train_set, valid_set = (SpeechDataset(cfg.data.root, i, tok) for i in (train_items, valid_items))
     sampler = BucketBatchSampler([i["seconds"] for i in train_items], t.batch_seconds, t.seed, rank, world)
-    kw = dict(collate_fn=collate, num_workers=cfg.data.num_workers, pin_memory=True)
+    kw: dict[str, Any] = dict(collate_fn=collate, num_workers=cfg.data.num_workers, pin_memory=True)
     loader = DataLoader(train_set, batch_sampler=sampler, prefetch_factor=4, **kw)
-    valid_loader = DataLoader(valid_set, batch_sampler=BucketBatchSampler(
-        [i["seconds"] for i in valid_items], t.batch_seconds, 0, rank, world, shuffle=False), **kw)
+    valid_loader = DataLoader(
+        valid_set,
+        batch_sampler=BucketBatchSampler(
+            [i["seconds"] for i in valid_items], t.batch_seconds, 0, rank, world, shuffle=False
+        ),
+        **kw,
+    )
 
     torch.manual_seed(t.seed)
     model = CTCModel(cfg, tok.vocab_size).to(device)
-    opt = torch.optim.AdamW(param_groups(model, t.weight_decay), lr=t.lr, betas=tuple(t.betas), fused=True)
-    scaler = torch.amp.GradScaler("cuda", enabled=t.precision == "fp16", init_scale=2.0**12)
+    opt = torch.optim.AdamW(param_groups(model, t.weight_decay), lr=t.lr, betas=(t.betas[0], t.betas[1]), fused=True)
+    scaler = GradScaler("cuda", enabled=t.precision == "fp16", init_scale=2.0**12)
     amp = AMP[t.precision]
     start_epoch = start_batch = step = 0
     best = float("inf")
@@ -142,10 +162,10 @@ def main():
 
     total = t.epochs * (len(sampler) // t.grad_accum)
     tb = SummaryWriter(out / "tb") if main_rank else None
-    log_file = open(out / "log.jsonl", "a") if main_rank else None
+    log_file = open(out / "log.jsonl", "a") if main_rank else None  # noqa: SIM115 - open for the whole run
 
     def log(kind, **v):
-        if main_rank:
+        if log_file is not None and tb is not None:
             log_file.write(json.dumps(dict(kind=kind, step=step, **v)) + "\n")
             log_file.flush()
             print(kind, step, {k: round(x, 5) if isinstance(x, float) else x for k, x in v.items()}, flush=True)
@@ -155,13 +175,29 @@ def main():
 
     def checkpoint(epoch, batch):
         if main_rank:
-            save(out / "last.pt", model=model.state_dict(), opt=opt.state_dict(), scaler=scaler.state_dict(),
-                 epoch=epoch, batch=batch, step=step, best=best, world=world, config=cfg.to_dict())
+            save(
+                out / "last.pt",
+                model=model.state_dict(),
+                opt=opt.state_dict(),
+                scaler=scaler.state_dict(),
+                epoch=epoch,
+                batch=batch,
+                step=step,
+                best=best,
+                world=world,
+                config=cfg.to_dict(),
+            )
         if ddp:
             dist.barrier()
 
-    log("start", params=sum(p.numel() for p in model.parameters()), total_steps=total, utts=len(train_items),
-        world=world, resumed_batch=start_batch)
+    log(
+        "start",
+        params=sum(p.numel() for p in model.parameters()),
+        total_steps=total,
+        utts=len(train_items),
+        world=world,
+        resumed_batch=start_batch,
+    )
     stop = t.max_steps is not None and step >= t.max_steps
     epoch = start_epoch
     while epoch < t.epochs and not stop:
@@ -170,6 +206,7 @@ def main():
         model.train()
         acc = torch.zeros(3, device=device)  # nll, tokens, audio seconds
         tic = time.perf_counter()
+        toks_step = 0
         for bi, b in enumerate(loader, start_batch):
             if bi >= n_batches:
                 break
@@ -177,14 +214,17 @@ def main():
                 toks_step = 0
                 torch.manual_seed((t.seed * 1_000_003 + step) * 64 + rank)  # dropout/SpecAugment resume exactly
             last = (bi + 1) % t.grad_accum == 0
-            with net.no_sync() if ddp and not last else contextlib.nullcontext():
+            # DDP only needs to synchronise on the micro-batch that completes the step.
+            with net.no_sync() if isinstance(net, DistributedDataParallel) and not last else contextlib.nullcontext():
                 with torch.autocast("cuda", dtype=amp, enabled=amp is not None):
                     lp, n = net(b["wav"].to(device, non_blocking=True), b["wav_lengths"].to(device, non_blocking=True))
                 loss = ctc_loss_sum(lp, n, b["targets"].to(device), b["target_lengths"].to(device))
                 scaler.scale(loss * 1e-3).backward()  # 1e-3 keeps sums in range; undone below
             nt = b["target_lengths"].sum().item()
             toks_step += nt
-            acc += torch.stack([loss.detach(), loss.new_tensor(nt), loss.new_tensor(b["wav_lengths"].sum().item() / 16000)])
+            acc += torch.stack(
+                [loss.detach(), loss.new_tensor(nt), loss.new_tensor(b["wav_lengths"].sum().item() / 16000)]
+            )
             if not last:
                 continue
             # Normalise by target tokens over all ranks and micro-batches: the gradient equals that
@@ -193,7 +233,10 @@ def main():
             if ddp:
                 dist.all_reduce(tokens)
             scaler.unscale_(opt)
-            torch._foreach_mul_([p.grad for p in model.parameters() if p.grad is not None], 1e3 * world / tokens.item())
+            scale = 1e3 * world / tokens.item()
+            for p in model.parameters():
+                if p.grad is not None:
+                    p.grad.mul_(scale)
             gnorm = torch.nn.utils.clip_grad_norm_(model.parameters(), t.clip_norm)
             lr = lr_at(step, total, t)
             for g in opt.param_groups:
@@ -212,8 +255,15 @@ def main():
                     dist.all_reduce(acc)
                 nll, toks, secs = acc.tolist()
                 dt = time.perf_counter() - tic
-                log("train", loss=nll / toks, lr=lr, grad_norm=gnorm.item(), epoch=epoch,
-                    audio_sec_per_sec=secs / dt, peak_gib=torch.cuda.max_memory_allocated() / 2**30)
+                log(
+                    "train",
+                    loss=nll / toks,
+                    lr=lr,
+                    grad_norm=gnorm.item(),
+                    epoch=epoch,
+                    audio_sec_per_sec=secs / dt,
+                    peak_gib=torch.cuda.max_memory_allocated() / 2**30,
+                )
                 acc.zero_()
                 tic = time.perf_counter()
             if step % t.save_every == 0:
@@ -235,6 +285,9 @@ def main():
         if not stop:
             checkpoint(epoch, 0)
     log("done", best_wer=best)
+    if log_file is not None and tb is not None:
+        log_file.close()
+        tb.close()
     if ddp:
         dist.destroy_process_group()
 

@@ -1,4 +1,5 @@
 """CTC acoustic model, objective, and greedy decoding."""
+
 from __future__ import annotations
 
 import torch
@@ -33,13 +34,14 @@ class CTCModel(nn.Module):
 
 def ctc_loss_sum(log_probs, lengths, targets, target_lengths):
     """Summed NLL. Utterances too short for their transcript contribute zero, not inf."""
-    return F.ctc_loss(log_probs.transpose(0, 1), targets, lengths, target_lengths,
-                      blank=BLANK, reduction="sum", zero_infinity=True)
+    return F.ctc_loss(
+        log_probs.transpose(0, 1), targets, lengths, target_lengths, blank=BLANK, reduction="sum", zero_infinity=True
+    )
 
 
 def greedy_decode(log_probs, lengths) -> list[list[int]]:
     out = []
-    for path, n in zip(log_probs.argmax(-1).cpu(), lengths.tolist()):
+    for path, n in zip(log_probs.argmax(-1).cpu(), lengths.tolist(), strict=True):
         out.append([i for i in torch.unique_consecutive(path[:n]).tolist() if i != BLANK])
     return out
 
@@ -55,5 +57,7 @@ def edit_distance(ref: list, hyp: list) -> int:
 
 def word_errors(refs: list[str], hyps: list[str]) -> tuple[int, int]:
     """(errors, reference words); WER = errors / words."""
-    return (sum(edit_distance(r.split(), h.split()) for r, h in zip(refs, hyps)),
-            sum(len(r.split()) for r in refs))
+    return (
+        sum(edit_distance(r.split(), h.split()) for r, h in zip(refs, hyps, strict=True)),
+        sum(len(r.split()) for r in refs),
+    )

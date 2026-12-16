@@ -1,7 +1,9 @@
 """Verify GPUs, precision support, and that the official Mamba2 kernels run."""
-import torch
 
-print("torch", torch.__version__, "cuda", torch.version.cuda, "nccl", torch.distributed.is_nccl_available())
+import torch
+from torch.version import cuda as cuda_version
+
+print("torch", torch.__version__, "cuda", cuda_version, "nccl", torch.distributed.is_nccl_available())
 assert torch.cuda.is_available(), "no CUDA device"
 for i in range(torch.cuda.device_count()):
     p = torch.cuda.get_device_properties(i)

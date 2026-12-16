@@ -3,7 +3,12 @@
 Usage: mlbot_report.py ROOT QUEUE_PID    Exits once QUEUE_PID is gone and everything is sent.
 Progress is kept in ROOT/mlbot_state.json, so a restart neither repeats nor loses events.
 """
-import json, os, subprocess, sys, time
+
+import json
+import os
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 root, queue = Path(sys.argv[1]), int(sys.argv[2])
@@ -13,7 +18,13 @@ state = json.loads(state_file.read_text()) if state_file.exists() else {}
 
 def mlbot(*args):
     r = subprocess.run(["mlbot", *map(str, args), "--strict"], capture_output=True, text=True, timeout=120)
-    print(time.strftime("%T"), "ok" if r.returncode == 0 else "FAILED", *args, (r.stdout + r.stderr).strip()[:300], flush=True)
+    print(
+        time.strftime("%T"),
+        "ok" if r.returncode == 0 else "FAILED",
+        *args,
+        (r.stdout + r.stderr).strip()[:300],
+        flush=True,
+    )
     return r.returncode == 0
 
 
@@ -36,12 +47,34 @@ def handle(run, r, ctx):
     if r["kind"] == "start":
         ctx["total"] = r["total_steps"]
         pid = train_pid(run)
-        return mlbot("start", name, "--total-steps", r["total_steps"], "--primary", "wer", "--log", (root / f"{run}.out").resolve(),
-                     *(["--pid", pid] if pid else []),
-                     "--note", f"{run}, LibriSpeech train-clean-100, {r['params'] / 1e6:.1f}M params, CTC greedy, WER % on dev-clean")
+        return mlbot(
+            "start",
+            name,
+            "--total-steps",
+            r["total_steps"],
+            "--primary",
+            "wer",
+            "--log",
+            (root / f"{run}.out").resolve(),
+            *(["--pid", pid] if pid else []),
+            "--note",
+            f"{run}, LibriSpeech train-clean-100, {r['params'] / 1e6:.1f}M params, CTC greedy, WER % on dev-clean",
+        )
     if r["kind"] == "valid":
-        return mlbot("eval", name, "--step", r["step"], "--total-steps", ctx["total"], "--primary", "wer",
-                     "--note", f"epoch {r['epoch']}", f"wer={r['wer']:.2f}", f"nll_per_token={r['nll_per_token']:.4f}")
+        return mlbot(
+            "eval",
+            name,
+            "--step",
+            r["step"],
+            "--total-steps",
+            ctx["total"],
+            "--primary",
+            "wer",
+            "--note",
+            f"epoch {r['epoch']}",
+            f"wer={r['wer']:.2f}",
+            f"nll_per_token={r['nll_per_token']:.4f}",
+        )
     if r["kind"] == "done":
         return mlbot("finish", name, "--status", "ok", "--note", f"best dev-clean WER {r['best_wer']:.2f}%")
     return True
@@ -61,10 +94,14 @@ def poll():
         ev = log.parent / "eval.json"
         if ev.exists() and not ctx["final"] and ctx["lines"] == len(lines):
             s = json.loads(ev.read_text())["splits"]
-            ctx["final"] = mlbot("send", f"{run}: final WER % (best checkpoint)  " + "  ".join(f"{k} {v['wer']:.2f}" for k, v in s.items()))
+            ctx["final"] = mlbot(
+                "send",
+                f"{run}: final WER % (best checkpoint)  " + "  ".join(f"{k} {v['wer']:.2f}" for k, v in s.items()),
+            )
             clean &= ctx["final"]
     tmp = state_file.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state)); tmp.rename(state_file)
+    tmp.write_text(json.dumps(state))
+    tmp.rename(state_file)
     return clean
 
 

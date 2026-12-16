@@ -1,7 +1,8 @@
 import pytest
 import torch
+from conftest import cuda, grad
+
 from attentive_mamba import ChannelWiseLocalAttention, Mamba2Reference
-from conftest import cuda
 
 
 @pytest.mark.parametrize("backend", ["reference", "unfold", "offset", "sdpa"])
@@ -12,7 +13,7 @@ def test_receptive_field_is_exact(backend, window):
     x = torch.randn(1, 30, 6, dtype=torch.float64, requires_grad=True)
     t = 22
     m(x)[0, t].sum().backward()
-    hit = x.grad[0].abs().sum(-1) > 0
+    hit = grad(x)[0].abs().sum(-1) > 0
     assert hit.nonzero().flatten().tolist() == list(range(t - 2 * (window - 1), t + 1))
 
 
@@ -30,6 +31,7 @@ def test_reference_block_is_causal():
 @pytest.mark.parametrize("fused", [True, False])
 def test_optimized_block_is_causal(fused):
     from attentive_mamba import AttentiveMamba2
+
     m = AttentiveMamba2(128, use_mem_eff_path=fused).cuda()
     x = torch.randn(1, 300, 128, device="cuda")
     x2 = x.clone()

@@ -1,5 +1,8 @@
 """Uni/bidirectional Mamba2-family encoder: x + dropout(mixer(norm(x))) per layer."""
+
 from __future__ import annotations
+
+from typing import Any
 
 import torch
 from torch import nn
@@ -10,18 +13,27 @@ from .frontend import lengths_to_padding_mask
 
 
 def build_mixer(cfg: ModelConfig) -> nn.Module:
-    common = dict(d_state=cfg.d_state, expand=cfg.expand, headdim=cfg.headdim)
+    common: dict[str, Any] = dict(d_state=cfg.d_state, expand=cfg.expand, headdim=cfg.headdim)
     attentive = {"attentive_mamba": True, "mamba2": False}[cfg.architecture]
     if cfg.implementation == "reference":
         from .mamba2_reference import Mamba2Reference
-        return Mamba2Reference(cfg.d_model, d_conv=cfg.d_conv, window=cfg.attention_window,
-                               local_mixer="attention" if attentive else "conv",
-                               post_activation=cfg.post_activation if attentive else "silu", **common)
+
+        return Mamba2Reference(
+            cfg.d_model,
+            d_conv=cfg.d_conv,
+            window=cfg.attention_window,
+            local_mixer="attention" if attentive else "conv",
+            post_activation=cfg.post_activation if attentive else "silu",
+            **common,
+        )
     if attentive:
         from .mamba2 import AttentiveMamba2
-        return AttentiveMamba2(cfg.d_model, d_conv=cfg.d_conv, window=cfg.attention_window,
-                               post_activation=cfg.post_activation, **common)
+
+        return AttentiveMamba2(
+            cfg.d_model, d_conv=cfg.d_conv, window=cfg.attention_window, post_activation=cfg.post_activation, **common
+        )
     from mamba_ssm import Mamba2
+
     return Mamba2(cfg.d_model, d_conv=cfg.d_conv or 4, **common)
 
 
@@ -43,8 +55,10 @@ class EncoderLayer(nn.Module):
 
     def __init__(self, cfg: ModelConfig, index: int):
         super().__init__()
-        if cfg.bidirectional_mode not in ("shared", "separate", "alternate") or \
-                cfg.bidirectional_merge not in ("add", "concat"):
+        if cfg.bidirectional_mode not in ("shared", "separate", "alternate") or cfg.bidirectional_merge not in (
+            "add",
+            "concat",
+        ):
             raise ValueError("unknown bidirectional configuration")
         norm = {"rmsnorm": nn.RMSNorm, "layernorm": nn.LayerNorm}[cfg.norm]
         self.mode = cfg.bidirectional_mode if cfg.bidirectional else "forward"
@@ -57,9 +71,14 @@ class EncoderLayer(nn.Module):
         self.dropout = nn.Dropout(cfg.dropout)
         self.ffn = None
         if cfg.ffn_mult:
-            self.ffn = nn.Sequential(norm(cfg.d_model, eps=1e-5), nn.Linear(cfg.d_model, cfg.ffn_mult * cfg.d_model),
-                                     nn.SiLU(), nn.Dropout(cfg.dropout),
-                                     nn.Linear(cfg.ffn_mult * cfg.d_model, cfg.d_model), nn.Dropout(cfg.dropout))
+            self.ffn = nn.Sequential(
+                norm(cfg.d_model, eps=1e-5),
+                nn.Linear(cfg.d_model, cfg.ffn_mult * cfg.d_model),
+                nn.SiLU(),
+                nn.Dropout(cfg.dropout),
+                nn.Linear(cfg.ffn_mult * cfg.d_model, cfg.d_model),
+                nn.Dropout(cfg.dropout),
+            )
 
     def mix(self, x, lengths):
         if self.mode == "forward" or (self.mode == "alternate" and not self.backward_only):
@@ -70,6 +89,7 @@ class EncoderLayer(nn.Module):
         if self.mode == "shared":
             f, b = self.mixer(torch.cat([x, r])).chunk(2)
         else:
+            assert self.mixer_bwd is not None
             f, b = self.mixer(x), self.mixer_bwd(r)
         b = reverse_valid(b, lengths)
         return f + b if self.merge is None else self.merge(torch.cat([f, b], -1))

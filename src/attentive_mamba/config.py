@@ -1,8 +1,11 @@
 """Typed configuration. Fields marked (A#) are not specified by the paper; see docs/PAPER_ANALYSIS.md."""
+
 from __future__ import annotations
 
 import dataclasses as dc
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -17,14 +20,14 @@ class ModelConfig:
     attention_window: int = 4
     dropout: float = 0.1
     bidirectional: bool = True
-    d_conv: int | None = None              # Q/K/V width; None = attention_window (Eq. 4). Baseline conv: 4
-    headdim: int = 64                      # (A2) Mamba2 default
-    post_activation: str | None = "silu"   # (A1)
-    bidirectional_mode: str = "shared"     # (A3) shared | separate | alternate
-    bidirectional_merge: str = "add"       # (A3) add | concat
-    ffn_mult: int = 0                      # (A4) 0 = none; the paper mentions no feed-forward module
-    norm: str = "rmsnorm"                  # (A5) rmsnorm | layernorm
-    implementation: str = "optimized"      # optimized (CUDA) | reference (any device, slow)
+    d_conv: int | None = None  # Q/K/V width; None = attention_window (Eq. 4). Baseline conv: 4
+    headdim: int = 64  # (A2) Mamba2 default
+    post_activation: str | None = "silu"  # (A1)
+    bidirectional_mode: str = "shared"  # (A3) shared | separate | alternate
+    bidirectional_merge: str = "add"  # (A3) add | concat
+    ffn_mult: int = 0  # (A4) 0 = none; the paper mentions no feed-forward module
+    norm: str = "rmsnorm"  # (A5) rmsnorm | layernorm
+    implementation: str = "optimized"  # optimized (CUDA) | reference (any device, slow)
     grad_checkpoint: bool = False
 
 
@@ -35,11 +38,11 @@ class AudioConfig:
     n_mels: int = 80
     win_ms: float = 25.0
     hop_ms: float = 10.0
-    n_fft: int = 512                       # (A6)
-    normalize: str = "utterance"           # (A6) utterance | none
+    n_fft: int = 512  # (A6)
+    normalize: str = "utterance"  # (A6) utterance | none
     subsampling: str = "conv2d_4x"
     subsampling_channels: int | None = None  # (A6) None = d_model
-    freq_masks: int = 2                    # (A7) SpecAugment
+    freq_masks: int = 2  # (A7) SpecAugment
     freq_width: int = 27
     time_masks: int = 10
     time_ratio: float = 0.05
@@ -50,7 +53,7 @@ class DataConfig:
     root: str = "data/LibriSpeech"
     train: list[str] = dc.field(default_factory=lambda: ["train-clean-100"])
     valid: list[str] = dc.field(default_factory=lambda: ["dev-clean"])
-    tokenizer: str = "bpe"                 # (A8) bpe | char
+    tokenizer: str = "bpe"  # (A8) bpe | char
     vocab_size: int = 256
     min_seconds: float = 1.0
     max_seconds: float = 17.0
@@ -60,10 +63,10 @@ class DataConfig:
 
 
 @dc.dataclass
-class TrainConfig:                         # (A7) nothing here is reported by the paper
+class TrainConfig:  # (A7) nothing here is reported by the paper
     seed: int = 0
     epochs: int = 30
-    batch_seconds: float = 400.0           # padded audio seconds per GPU per micro-batch
+    batch_seconds: float = 400.0  # padded audio seconds per GPU per micro-batch
     grad_accum: int = 1
     lr: float = 1e-3
     warmup_steps: int = 1000
@@ -71,11 +74,11 @@ class TrainConfig:                         # (A7) nothing here is reported by th
     weight_decay: float = 0.01
     betas: tuple[float, float] = (0.9, 0.98)
     clip_norm: float = 1.0
-    precision: str = "bf16"                # bf16 | fp16 | fp32
+    precision: str = "bf16"  # bf16 | fp16 | fp32
     log_every: int = 50
     save_every: int = 1000
     valid_every_epochs: int = 1
-    max_steps: int | None = None           # stop early without changing the LR schedule
+    max_steps: int | None = None  # stop early without changing the LR schedule
 
 
 @dc.dataclass
@@ -86,14 +89,19 @@ class Config:
     train: TrainConfig = dc.field(default_factory=TrainConfig)
 
     @classmethod
-    def from_dict(cls, d: dict) -> "Config":
-        sections = {f.name: f.default_factory for f in dc.fields(cls)}
+    def from_dict(cls, d: dict) -> Config:
+        sections: dict[str, Any] = {
+            "model": ModelConfig,
+            "audio": AudioConfig,
+            "data": DataConfig,
+            "train": TrainConfig,
+        }
         if unknown := set(d) - set(sections):
             raise ValueError(f"unknown config sections: {unknown}")
         return cls(**{k: t(**(d.get(k) or {})) for k, t in sections.items()})
 
     @classmethod
-    def load(cls, path: str | Path, overrides: list[str] = ()) -> "Config":
+    def load(cls, path: str | Path, overrides: Sequence[str] = ()) -> Config:
         """overrides: ["model.attention_window=8", ...]"""
         d = yaml.safe_load(Path(path).read_text()) or {}
         for o in overrides:

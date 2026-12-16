@@ -6,6 +6,7 @@ One scalar score per (t, j): the dot product runs over all C channels; the softm
 the w time steps of the window. Indices j < 0 do not exist and are excluded from the softmax
 (they are NOT zero-valued tokens that receive probability mass).
 """
+
 from __future__ import annotations
 
 import math
@@ -38,7 +39,7 @@ def _score_dtype(x):
 
 def local_attention_unfold(q, k, v, window: int):
     """Materialise (B, T, W, C) windows (the starter implementation's layout)."""
-    b, t, c = q.shape
+    _, t, c = q.shape
     kw = F.pad(k, (0, 0, window - 1, 0)).unfold(1, window, 1)  # B,T,C,W; last index = current
     vw = F.pad(v, (0, 0, window - 1, 0)).unfold(1, window, 1)
     with torch.autocast(q.device.type, enabled=False):
@@ -51,7 +52,7 @@ def local_attention_unfold(q, k, v, window: int):
 
 def local_attention_offset(q, k, v, window: int):
     """Iterate over the w lags using views only; never materialises windows."""
-    b, t, c = q.shape
+    _, t, c = q.shape
     with torch.autocast(q.device.type, enabled=False):
         dt = _score_dtype(q)
         scores = []
@@ -92,8 +93,16 @@ class ChannelWiseLocalAttention(nn.Module):
     backend: "auto" = fused Triton kernel on CUDA, "offset" elsewhere.
     """
 
-    def __init__(self, channels: int, window: int = 4, kernel_size: int | None = None,
-                 bias: bool = False, backend: str = "auto", device=None, dtype=None):
+    def __init__(
+        self,
+        channels: int,
+        window: int = 4,
+        kernel_size: int | None = None,
+        bias: bool = False,
+        backend: str = "auto",
+        device=None,
+        dtype=None,
+    ):
         super().__init__()
         if channels <= 0 or window <= 0:
             raise ValueError("channels and window must be positive")
@@ -111,6 +120,7 @@ class ChannelWiseLocalAttention(nn.Module):
             backend = "triton" if fusable else "offset"
         if backend == "triton":
             from .triton_attention import fused_local_attention
+
             if self.qkv.bias is not None:
                 raise ValueError("the triton backend implements Eq. (4), which has no bias")
             return fused_local_attention(x, self.qkv.weight, self.window)

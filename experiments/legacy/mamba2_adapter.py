@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import torch
 from torch import nn
+
 from .attention import ChannelWiseLocalAttention
 
 
@@ -27,9 +28,7 @@ class AttentiveMamba2Adapter(nn.Module):
         try:
             from mamba_ssm import Mamba2
         except ImportError as exc:
-            raise ImportError(
-                "Install optional dependencies with `pip install -e '.[mamba]'`"
-            ) from exc
+            raise ImportError("Install optional dependencies with `pip install -e '.[mamba]'`") from exc
 
         self.local_attention = ChannelWiseLocalAttention(d_model, window=window)
         self.mamba2 = Mamba2(

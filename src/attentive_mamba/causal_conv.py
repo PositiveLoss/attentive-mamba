@@ -1,4 +1,5 @@
 """Depth-wise causal Q/K/V convolution (paper Eq. 4)."""
+
 from __future__ import annotations
 
 import math
@@ -39,15 +40,17 @@ class CausalQKVConv(nn.Module):
         if self.bias is not None:
             nn.init.uniform_(self.bias, -bound, bound)
 
-    def forward_separate(self, x: torch.Tensor):
+    def forward_separate(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Three literal depth-wise convolutions."""
         b = self.bias if self.bias is not None else (None, None, None)
-        return tuple(causal_depthwise_conv(x, self.weight[s], b[s]) for s in range(3))
+        q, k, v = (causal_depthwise_conv(x, self.weight[s], b[s]) for s in range(3))
+        return q, k, v
 
-    def forward(self, x: torch.Tensor):
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """One grouped convolution with three outputs per channel; same maths, one kernel launch."""
         bsz, t, c = x.shape
         w = self.weight.transpose(0, 1).reshape(3 * c, 1, self.kernel_size)
         b = self.bias.transpose(0, 1).reshape(3 * c) if self.bias is not None else None
         y = F.conv1d(F.pad(x.transpose(1, 2), (self.kernel_size - 1, 0)), w, b, groups=c)
-        return y.view(bsz, c, 3, t).permute(2, 0, 3, 1).unbind(0)
+        q, k, v = y.view(bsz, c, 3, t).permute(2, 0, 3, 1).unbind(0)
+        return q, k, v

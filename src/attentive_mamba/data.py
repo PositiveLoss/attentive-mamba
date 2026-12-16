@@ -1,4 +1,5 @@
 """LibriSpeech manifests, tokenizers, and deterministic length-bucketed dynamic batching."""
+
 from __future__ import annotations
 
 import json
@@ -21,11 +22,13 @@ def load_manifest(root: str, split: str) -> list[dict]:
         for trans in sorted((Path(root) / split).rglob("*.trans.txt")):
             for line in trans.read_text().splitlines():
                 uid, text = line.split(" ", 1)
-                items.append(dict(id=uid, path=str((trans.parent / f"{uid}.flac").relative_to(root)), text=text.strip()))
+                items.append(
+                    dict(id=uid, path=str((trans.parent / f"{uid}.flac").relative_to(root)), text=text.strip())
+                )
         if not items:
             raise FileNotFoundError(f"no transcripts under {Path(root) / split}")
         with ThreadPoolExecutor(16) as ex:
-            for it, info in zip(items, ex.map(lambda i: sf.info(str(Path(root) / i["path"])), items)):
+            for it, info in zip(items, ex.map(lambda i: sf.info(str(Path(root) / i["path"])), items), strict=True):
                 assert info.samplerate == 16000
                 it["seconds"] = info.frames / 16000
         tmp = cache.with_suffix(f".tmp{random.getrandbits(32)}")
@@ -54,9 +57,16 @@ class BPETokenizer:
     def train(texts, vocab_size: int, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "wb") as f:
-            spm.SentencePieceTrainer.train(sentence_iterator=iter(texts), model_writer=f, vocab_size=vocab_size,
-                                           model_type="bpe", character_coverage=1.0, bos_id=-1, eos_id=-1,
-                                           minloglevel=2)
+            spm.SentencePieceTrainer.train(
+                sentence_iterator=iter(texts),
+                model_writer=f,
+                vocab_size=vocab_size,
+                model_type="bpe",
+                character_coverage=1.0,
+                bos_id=-1,
+                eos_id=-1,
+                minloglevel=2,
+            )
 
     def encode(self, text):
         return [i + 1 for i in self.sp.encode(text)]
@@ -79,10 +89,15 @@ class SpeechDataset(Dataset):
 
 
 def collate(batch):
-    idx, wavs, toks = zip(*batch)
+    idx, wavs, toks = zip(*batch, strict=True)
     pad = torch.nn.utils.rnn.pad_sequence
-    return dict(index=list(idx), wav=pad(wavs, batch_first=True), wav_lengths=torch.tensor([len(w) for w in wavs]),
-                targets=pad(toks, batch_first=True), target_lengths=torch.tensor([len(t) for t in toks]))
+    return dict(
+        index=list(idx),
+        wav=pad(list(wavs), batch_first=True),
+        wav_lengths=torch.tensor([len(w) for w in wavs]),
+        targets=pad(list(toks), batch_first=True),
+        target_lengths=torch.tensor([len(t) for t in toks]),
+    )
 
 
 class BucketBatchSampler(Sampler):
@@ -114,12 +129,12 @@ class BucketBatchSampler(Sampler):
             longest = longest_new
         batches.append(cur)
         if not self.shuffle:
-            return batches[self.rank::self.world]
-        groups = [batches[i:i + self.world] for i in range(0, len(batches) - self.world + 1, self.world)]
+            return batches[self.rank :: self.world]
+        groups = [batches[i : i + self.world] for i in range(0, len(batches) - self.world + 1, self.world)]
         return [groups[g][self.rank] for g in rng.permutation(len(groups))]
 
     def __iter__(self):
-        return iter(self._batches()[self.skip:])
+        return iter(self._batches()[self.skip :])
 
     def __len__(self):
         return len(self._batches())

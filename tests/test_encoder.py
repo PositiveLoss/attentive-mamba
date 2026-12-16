@@ -1,20 +1,25 @@
 import pytest
 import torch
+from conftest import cuda, grad
+
 from attentive_mamba.config import Config
 from attentive_mamba.ctc import CTCModel, ctc_loss_sum, edit_distance, greedy_decode, word_errors
 from attentive_mamba.data import BucketBatchSampler, CharTokenizer
 from attentive_mamba.encoder import reverse_valid
 from attentive_mamba.frontend import Conv2dSubsampling, LogMel
-from conftest import cuda
 
 
 def small(**model):
-    return Config.from_dict({"model": dict(d_model=32, n_layers=2, d_state=8, headdim=16, dropout=0.0,
-                                           implementation="reference") | model})
+    return Config.from_dict(
+        {"model": dict(d_model=32, n_layers=2, d_state=8, headdim=16, dropout=0.0, implementation="reference") | model}
+    )
 
 
-MODES = [dict(bidirectional=False)] + [dict(bidirectional_mode=m) for m in ("shared", "separate", "alternate")] + \
-        [dict(bidirectional_merge="concat"), dict(ffn_mult=4), dict(norm="layernorm"), dict(architecture="mamba2")]
+MODES = (
+    [dict(bidirectional=False)]
+    + [dict(bidirectional_mode=m) for m in ("shared", "separate", "alternate")]
+    + [dict(bidirectional_merge="concat"), dict(ffn_mult=4), dict(norm="layernorm"), dict(architecture="mamba2")]
+)
 
 
 @pytest.mark.parametrize("kw", MODES)
@@ -39,15 +44,18 @@ def test_padding_invariance_and_gradients_cpu(kw):
 @pytest.mark.parametrize("bidirectional,sees_future", [(False, False), (True, True)])
 def test_directionality(bidirectional, sees_future):
     from attentive_mamba.encoder import Encoder
+
     enc = Encoder(small(bidirectional=bidirectional).model).eval()
     x = torch.randn(1, 20, 32, requires_grad=True)
     enc(x, torch.tensor([20]))[0, 8].sum().backward()
-    assert x.grad[0, 8].abs().sum() > 0
-    assert bool(x.grad[0, 9:].abs().sum() > 0) == sees_future
+    assert grad(x)[0, 8].abs().sum() > 0
+    assert bool(grad(x)[0, 9:].abs().sum() > 0) == sees_future
 
 
 def test_shared_bidirectional_adds_no_parameters():
-    count = lambda **k: sum(p.numel() for p in CTCModel(small(**k), 29).parameters())
+    def count(**k):
+        return sum(p.numel() for p in CTCModel(small(**k), 29).parameters())
+
     assert count(bidirectional=False) == count(bidirectional_mode="shared") == count(bidirectional_mode="alternate")
     assert count(bidirectional_mode="separate") > count(bidirectional_mode="shared")
 
@@ -75,7 +83,7 @@ def test_decoding_and_wer():
     path = [0, ids[0], ids[0], ids[1], ids[2], 0, ids[3], ids[4], 0, ids[0]]
     lp = torch.nn.functional.one_hot(torch.tensor([path]), tok.vocab_size).float()
     assert tok.decode(greedy_decode(lp, torch.tensor([9]))[0]) == "HELLO"
-    assert edit_distance("a b c".split(), "a x c d".split()) == 2
+    assert edit_distance(["a", "b", "c"], ["a", "x", "c", "d"]) == 2
     assert word_errors(["A B C", "D"], ["A C", "D"]) == (1, 4)
 
 
@@ -99,9 +107,11 @@ def test_batch_sampler_is_deterministic_balanced_and_resumable():
 @pytest.mark.parametrize("arch", ["attentive_mamba", "mamba2"])
 def test_full_size_model_matches_reference_and_checkpoints(arch):
     """Table 1 dimensions, optimized vs reference encoder, plus gradient checkpointing."""
+
     def make(**kw):
         torch.manual_seed(1)
         return CTCModel(Config.from_dict({"model": dict(architecture=arch, n_layers=3, dropout=0.0) | kw}), 257).cuda()
+
     opt, ref, ck = make(), make(implementation="reference"), make(grad_checkpoint=True)
     ref.load_state_dict(opt.state_dict())
     ck.load_state_dict(opt.state_dict())
