@@ -6,6 +6,35 @@ The local attention replaces the causal convolution **inside** the official Mamb
 
 **Status:** the architecture is implemented and verified. The published WERs are **not** reproduced; see [docs/PROGRESS.md](docs/PROGRESS.md) for what was run and [docs/PAPER_ANALYSIS.md](docs/PAPER_ANALYSIS.md) for what the paper leaves open, including parameter counts that its description cannot account for.
 
+## Results
+
+Attention against the convolution it replaces, in otherwise identical bidirectional models (18 layers, d_model 256, about 9.7M parameters). Trained on LibriSpeech train-clean-100 for 30 epochs; greedy CTC, no language model. WER in %, mean ± standard deviation over three seeds:
+
+| Set | Attentive Mamba2 (w = 4) | Mamba2 | Difference |
+|---|---|---|---|
+| dev-clean | **16.62 ± 0.57** | 17.73 ± 0.20 | -1.11 |
+| dev-other | **38.49 ± 0.72** | 39.83 ± 0.29 | -1.33 |
+| test-clean | **17.02 ± 0.63** | 18.28 ± 0.23 | -1.25 |
+| test-other | **39.51 ± 0.43** | 41.11 ± 0.31 | -1.59 |
+
+- **Attention helps.** Every attentive run beats every Mamba2 run on all four sets. Three seeds are still modest evidence: Welch p is about 0.01 on test-other and 0.06-0.07 on the others.
+- **It costs speed, not size.** Training is about 28% slower on the same RTX 3090 and single-utterance latency about 11% higher (30 against 27 ms), with 1% more parameters.
+
+Ablation, one seed each, so small differences are not conclusive:
+
+| Model | dev-clean | dev-other | test-clean | test-other |
+|---|---|---|---|---|
+| Attentive, w = 2 | 17.26 | 39.24 | 17.85 | 40.51 |
+| Attentive, w = 4 | 16.67 | 38.80 | 17.10 | 39.46 |
+| Attentive, w = 8 | 16.91 | 38.48 | 17.27 | 39.38 |
+| Mamba2 | 17.94 | 40.16 | 18.53 | 41.46 |
+| Attentive, w = 4, unidirectional | 22.44 | 46.18 | 23.00 | 47.25 |
+| Mamba2, unidirectional | 23.02 | 46.49 | 23.70 | 47.87 |
+
+Windows 4 and 8 perform alike and 2 is weaker. Bidirectionality matters more than attention (5-8 points), and attention gains less without it.
+
+These numbers are not comparable with the paper's, which uses 960 h of training data and a larger model (21.2M parameters). Details and benchmarks are in [docs/PROGRESS.md](docs/PROGRESS.md).
+
 ## Install
 
 Linux, NVIDIA GPU, [uv](https://docs.astral.sh/uv/):
