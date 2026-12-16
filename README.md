@@ -61,4 +61,4 @@ Any config field can be overridden as `section.key=value`. Rerunning a command w
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The official Mamba code is not included here; it is installed as the `mamba-ssm` dependency under its own license (Apache 2.0).
+MIT, see [LICENSE](LICENSE), except as noted here. `src/attentive_mamba/mamba2.py` and `mamba2_reference.py` contain portions adapted from [Mamba](https://github.com/state-spaces/mamba) by Tri Dao and Albert Gu, licensed under Apache 2.0 ([copy](LICENSES/Apache-2.0-mamba.txt)); the changes are stated at the top of each file. The `mamba-ssm` package itself is installed as a dependency.

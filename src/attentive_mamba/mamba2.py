@@ -1,3 +1,7 @@
+# Portions adapted from mamba_ssm/modules/mamba2.py, https://github.com/state-spaces/mamba (v2.3.2.post1),
+# Copyright (c) 2024 Tri Dao, Albert Gu, Apache License 2.0 (LICENSES/Apache-2.0-mamba.txt).
+# Changes: the causal convolution is replaced by channel-wise local attention; forward() is
+# restructured, a padding mask is added, and inference caching and tensor parallelism are removed.
 """AttentiveMamba2: the official CUDA Mamba2 with its causal conv replaced by local attention.
 
 Subclassing ``mamba_ssm.Mamba2`` means in_proj, dt/A/D parameterisation and initialisation, the

@@ -1,3 +1,7 @@
+# Portions adapted from mamba_ssm/modules/mamba2.py, https://github.com/state-spaces/mamba (v2.3.2.post1),
+# Copyright (c) 2024 Tri Dao, Albert Gu, Apache License 2.0 (LICENSES/Apache-2.0-mamba.txt).
+# Changes: rewritten in plain PyTorch with a sequential scan and a selectable local mixer; the
+# parameter layout and initialisation follow the original.
 """Pure-PyTorch Mamba2 / AttentiveMamba2. No CUDA kernels, any dtype, any device.
 
 Every step is written out from the maths; the SSM is the literal recurrence of Eq. (3)/(6)
