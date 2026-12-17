@@ -121,7 +121,7 @@ class Encoder(nn.Module):
         self.norm = {"rmsnorm": nn.RMSNorm, "layernorm": nn.LayerNorm}[cfg.norm](cfg.d_model, eps=1e-5)
         self.dropout = nn.Dropout(cfg.dropout)
         self.grad_checkpoint = cfg.grad_checkpoint
-        self.absolute_positions = cfg.architecture == "transformer"
+        self.absolute_positions = cfg.architecture == "transformer" and cfg.positions == "absolute"
 
     def forward(self, x, lengths):
         pad = lengths_to_padding_mask(lengths, x.shape[1])[..., None]

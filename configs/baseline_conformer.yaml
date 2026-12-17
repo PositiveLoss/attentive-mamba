@@ -1,8 +1,9 @@
-# Conformer (S) width, heads and expansion; 18 layers instead of 16 to match ~9.7M parameters.
+# Conformer at the width of the Mamba2 models; depth chosen to match their ~9.7M parameters.
+# 18 layers of width 144 (Conformer-S shape) never left the CTC blank plateau with this recipe (3 of 3 seeds).
 model:
   architecture: conformer
-  d_model: 144
-  n_layers: 18
+  d_model: 256
+  n_layers: 5
   n_heads: 4
   ffn_mult: 4
   conv_kernel: 31

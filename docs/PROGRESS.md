@@ -75,3 +75,40 @@ Two GPUs, 64 x 12 s per GPU: attentive 2247 -> 4334 (1.93x), Mamba2 3249 -> 5661
 ## Deviations from the request
 - `d_conv` defaults to `window` instead of 4 (Eq. 4 uses one w). Identical at w = 4.
 - The starter's attention had a bias Eq. 4 lacks, and its encoder contained no SSM. Both replaced; the external adapter is in `experiments/legacy/`.
+
+## Attention baselines (train-clean-100, 30 epochs, 3 seeds, same data, recipe, front end and CTC head)
+
+| Encoder | Params (M) | dev-clean | dev-other | test-clean | test-other | Train audio-s/s | Latency p50 ms |
+|---|---|---|---|---|---|---|---|
+| Attentive Mamba (w=4) | 9.76 | 16.62 ± 0.57 | 38.49 ± 0.72 | 17.02 ± 0.63 | 39.51 ± 0.43 | 1849 | 29.9 |
+| Mamba2 | 9.68 | 17.73 ± 0.20 | 39.83 ± 0.29 | 18.28 ± 0.23 | 41.11 ± 0.31 | 3189 | 27.0 |
+| Conformer, 5 x 256 | 9.85 | 15.43 ± 0.16 | 35.37 ± 0.03 | 15.78 ± 0.10 | 36.35 ± 0.13 | 3650 | 9.8 |
+| Transformer, relative positions | 10.46 | 17.94 ± 0.37 | 38.60 ± 0.46 | 18.55 ± 0.56 | 39.56 ± 0.43 | 2657 | 11.0 |
+| Transformer, sinusoidal positions | 9.80 | 38.02 ± 2.67 | 57.28 ± 2.09 | 39.03 ± 2.82 | 58.41 ± 2.00 | 5032 | 8.0 |
+
+Welch p-values against Attentive Mamba (w=4):
+
+| Encoder | dev-clean | dev-other | test-clean | test-other |
+|---|---|---|---|---|
+| Mamba2 | 0.066 | 0.069 | 0.061 | 0.008 |
+| Conformer, 5 x 256 | 0.060 | 0.017 | 0.072 | 0.003 |
+| Transformer, relative positions | 0.036 | 0.843 | 0.035 | 0.888 |
+| Transformer, sinusoidal positions | 0.004 | 0.002 | 0.004 | 0.003 |
+
+`experiments/compare_models.py` builds these tables; `experiments/run_attention_baselines.sh` trains the runs.
+Latency is one utterance at a time, so it measures per-layer launch overhead more than FLOPs: the attention
+encoders have 5 or 10 layers, the Mamba encoders 18.
+
+Caveats. The attention baselines got more attention from me than the Mamba models ever did: three
+configurations were abandoned before these numbers, while the Mamba recipe was never tuned. In
+`runs/ls100_attention_failed/`:
+
+- Conformer with Conformer-S shape (18 layers x 144): all three seeds stayed on the CTC blank plateau (~100% WER).
+  Short probes: per-layer output LayerNorm with this depth blocks learning; 5 layers x 256 learns at once.
+- Conformer 5 x 256, first version: reached 22.5% dev-clean at epoch 12, then gradient norms rose to hundreds and
+  the run collapsed. Attention weights had grown to ~600 while scores were computed in bf16. Relative attention
+  now runs in float32, and the bias before BatchNorm (pure rounding noise under bf16, which Adam amplifies) is
+  gone; the fixed runs stayed stable (max grad norm after step 3000: 2.1-5.3). Which of the two changes mattered
+  was not isolated.
+- Transformer with sinusoidal positions is kept in the table as the textbook model; a 2,900-step probe showed
+  relative positions as the only change among seven (lr, warmup, layer shape, position scaling) that helped.

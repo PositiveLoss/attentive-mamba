@@ -20,6 +20,7 @@ MODES = (
     + [dict(bidirectional_mode=m) for m in ("shared", "separate", "alternate")]
     + [dict(bidirectional_merge="concat"), dict(ffn_mult=4), dict(norm="layernorm"), dict(architecture="mamba2")]
     + [dict(architecture=a, ffn_mult=4, norm="layernorm") for a in ("transformer", "conformer")]
+    + [dict(architecture="transformer", ffn_mult=4, positions="relative")]
 )
 
 
@@ -61,6 +62,25 @@ def test_attention_baselines_see_full_context(arch):
     x = torch.randn(1, 20, 32, requires_grad=True)
     enc(x, torch.tensor([20]))[0, 8].sum().backward()
     assert (grad(x)[0].abs().sum(-1) > 0).all()
+
+
+@cuda
+def test_conformer_bf16_gradients_match_float32():
+    """Also guards against parameters whose true gradient is zero: Adam amplifies their rounding noise."""
+    from attentive_mamba.encoder import Encoder
+
+    cfg = Config.from_dict({"model": dict(architecture="conformer", n_layers=2, ffn_mult=4, dropout=0.0)}).model
+    enc = Encoder(cfg).cuda()
+    x, n = torch.randn(4, 200, 256, device="cuda"), torch.tensor([200, 150, 200, 90], device="cuda")
+    target, grads = torch.randn_like(x), []
+    for enabled in (False, True):
+        enc.zero_grad()
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=enabled):
+            y = enc(x, n)
+        (y.float() * target).sum().backward()
+        grads.append({k: grad(p).clone() for k, p in enc.named_parameters()})
+    for k, g in grads[0].items():
+        assert (grads[1][k] - g).norm() / g.norm() < 0.1, k
 
 
 def test_relative_scores_match_definition():

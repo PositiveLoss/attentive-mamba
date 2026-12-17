@@ -1,0 +1,18 @@
+# Pre-norm Transformer, relative positions (Transformer-XL). Depth chosen to match the ~9.7M parameters of the Mamba2 models.
+model:
+  architecture: transformer
+  d_model: 256
+  n_layers: 10
+  n_heads: 4
+  ffn_mult: 4
+  positions: relative
+  norm: layernorm
+  dropout: 0.1
+audio:
+  feature_type: log_mel
+  n_mels: 80
+  subsampling: conv2d_4x
+data:
+  root: /data/librispeech/LibriSpeech
+  train: [train-clean-100]
+  valid: [dev-clean]

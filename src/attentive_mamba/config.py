@@ -31,6 +31,7 @@ class ModelConfig:
     grad_checkpoint: bool = False
     n_heads: int = 4  # transformer and conformer baselines only
     conv_kernel: int = 31  # conformer baseline only
+    positions: str = "absolute"  # transformer baseline only: absolute (sinusoidal) | relative (Transformer-XL)
 
 
 @dc.dataclass

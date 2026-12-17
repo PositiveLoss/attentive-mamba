@@ -1,6 +1,7 @@
 """Self-attention baselines for the same encoder slot: Transformer and Conformer layers.
 
-Transformer: Vaswani et al. 2017 encoder layer, pre-norm, absolute sinusoidal positions (added once by Encoder).
+Transformer: Vaswani et al. 2017 encoder layer, pre-norm. Absolute sinusoidal positions (added once by
+             Encoder), or optionally the Conformer's relative attention.
 Conformer:   Gulati et al. 2020, half-step FFNs, Transformer-XL relative positions, BatchNorm in the conv module.
 Both take (x, lengths, pad) like EncoderLayer, see the whole utterance, and ignore padding at inference.
 """
@@ -54,13 +55,16 @@ class SelfAttention(nn.Module):
         b, t, c = x.shape
         q, k, v = self.qkv(x).view(b, t, 3, self.heads, -1).permute(2, 0, 3, 1, 4).unbind(0)
         blocked = pad[:, None, None, :, 0]
+        p = self.dropout if self.training else 0.0
         if self.relative:
-            mask = self.relative_scores(q).masked_fill(blocked, float("-inf"))
-            q = q + self.u
-            mask, k, v = mask.to(q.dtype), k.to(q.dtype), v.to(q.dtype)
+            # Content and position scores are summed before softmax; in bf16 that sum is too coarse once they grow.
+            with torch.autocast(x.device.type, enabled=False):
+                dtype = self.u.dtype
+                q, k, v = q.to(dtype), k.to(dtype), v.to(dtype)
+                mask = self.relative_scores(q).masked_fill(blocked, float("-inf"))
+                y = F.scaled_dot_product_attention(q + self.u, k, v, attn_mask=mask, dropout_p=p)
         else:
-            mask = ~blocked
-        y = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=self.dropout if self.training else 0.0)
+            y = F.scaled_dot_product_attention(q, k, v, attn_mask=~blocked, dropout_p=p)
         return self.out(y.transpose(1, 2).reshape(b, t, c))
 
 
@@ -81,7 +85,9 @@ class TransformerLayer(nn.Module):
     def __init__(self, cfg: ModelConfig):
         super().__init__()
         self.norm = nn.LayerNorm(cfg.d_model)
-        self.attn = SelfAttention(cfg, relative=False)
+        if cfg.positions not in ("absolute", "relative"):
+            raise ValueError("model.positions must be absolute or relative")
+        self.attn = SelfAttention(cfg, relative=cfg.positions == "relative")
         self.dropout = nn.Dropout(cfg.dropout)
         self.ffn = feed_forward(cfg, nn.ReLU())
 
@@ -98,7 +104,8 @@ class ConvModule(nn.Module):
         d = cfg.d_model
         self.norm = nn.LayerNorm(d)
         self.expand = nn.Linear(d, 2 * d)
-        self.depthwise = nn.Conv1d(d, d, cfg.conv_kernel, padding=cfg.conv_kernel // 2, groups=d)
+        # No bias: BatchNorm cancels it, so its gradient is pure rounding noise, which Adam turns into full steps.
+        self.depthwise = nn.Conv1d(d, d, cfg.conv_kernel, padding=cfg.conv_kernel // 2, groups=d, bias=False)
         self.batch_norm = nn.BatchNorm1d(d)
         self.project = nn.Linear(d, d)
         self.dropout = nn.Dropout(cfg.dropout)
