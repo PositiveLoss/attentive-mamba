@@ -14,6 +14,8 @@ MODELS = {
     ],
     "Mamba2": ["runs/ls100/mamba2_bi", "runs/ls100_seeds/mamba2_bi_s1", "runs/ls100_seeds/mamba2_bi_s2"],
     "Conformer, 5 x 256": [f"runs/ls100_attention/conformer_5L_s{s}" for s in range(3)],
+    "ConMamba, Attentive Mamba mixer": [f"runs/ls100_conmamba/attentive_mamba_s{s}" for s in range(3)],
+    "ConMamba, Mamba2 mixer": [f"runs/ls100_conmamba/mamba2_s{s}" for s in range(3)],
     "Transformer, relative positions": [f"runs/ls100_attention/transformer_rel_s{s}" for s in range(3)],
     "Transformer, sinusoidal positions": [f"runs/ls100_attention/transformer_s{s}" for s in range(3)],
 }

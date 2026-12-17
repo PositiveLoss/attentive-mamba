@@ -127,6 +127,8 @@ test-clean: WER % (mean ± sd over 3 seeds); change relative to the original utt
 | Attentive Mamba (w=4) | 17.02 ± 0.62 | 17.06 ± 0.61 | 17.75 ± 0.61 | 18.43 ± 0.54 | 19.06 ± 0.29 | 19.36 ± 0.20 | +14% |
 | Mamba2 | 18.27 ± 0.23 | 18.25 ± 0.20 | 18.95 ± 0.23 | 19.84 ± 0.35 | 20.51 ± 0.37 | 20.88 ± 0.26 | +14% |
 | Conformer, 5 x 256 | 15.77 ± 0.10 | 15.38 ± 0.16 | 15.66 ± 0.21 | 16.20 ± 0.18 | 17.13 ± 0.10 | 17.77 ± 0.11 | +13% |
+| ConMamba, Attentive Mamba | 15.96 ± 0.08 | 15.91 ± 0.17 | 16.59 ± 0.23 | 17.70 ± 0.39 | 19.00 ± 0.74 | 19.58 ± 1.00 | +23% |
+| ConMamba, Mamba2 | 16.25 ± 0.03 | 16.27 ± 0.11 | 17.01 ± 0.34 | 18.14 ± 0.79 | 19.29 ± 1.42 | 19.92 ± 1.78 | +23% |
 | Transformer, relative | 18.55 ± 0.57 | 18.49 ± 0.57 | 19.08 ± 0.90 | 20.45 ± 1.31 | 21.99 ± 1.35 | 22.83 ± 1.52 | +23% |
 | Transformer, sinusoidal | 39.01 ± 2.82 | 39.98 ± 2.98 | 41.66 ± 3.12 | 45.38 ± 3.16 | 49.96 ± 2.97 | 52.96 ± 2.79 | +36% |
 
@@ -139,14 +141,50 @@ test-other: WER % (mean ± sd over 3 seeds); change relative to the original utt
 | Attentive Mamba (w=4) | 39.50 ± 0.42 | 38.78 ± 0.42 | 39.77 ± 0.37 | 41.32 ± 0.26 | 42.82 ± 0.16 | 43.78 ± 0.32 | +11% |
 | Mamba2 | 41.10 ± 0.31 | 40.30 ± 0.27 | 41.31 ± 0.31 | 43.15 ± 0.48 | 44.75 ± 0.57 | 45.78 ± 0.95 | +11% |
 | Conformer, 5 x 256 | 36.36 ± 0.13 | 35.32 ± 0.16 | 35.70 ± 0.16 | 36.88 ± 0.06 | 37.99 ± 0.17 | 39.30 ± 0.13 | +8% |
+| ConMamba, Attentive Mamba | 37.50 ± 0.02 | 36.73 ± 0.19 | 37.81 ± 0.27 | 40.36 ± 1.52 | 42.95 ± 2.85 | 44.87 ± 3.72 | +20% |
+| ConMamba, Mamba2 | 37.85 ± 0.22 | 37.10 ± 0.32 | 38.19 ± 0.62 | 40.79 ± 1.78 | 43.18 ± 2.50 | 45.23 ± 3.43 | +20% |
 | Transformer, relative | 39.56 ± 0.44 | 38.78 ± 0.62 | 39.60 ± 0.99 | 41.68 ± 1.46 | 43.62 ± 1.86 | 45.58 ± 1.80 | +15% |
 | Transformer, sinusoidal | 58.41 ± 2.00 | 58.54 ± 2.25 | 59.75 ± 2.27 | 62.67 ± 2.43 | 65.94 ± 2.26 | 69.42 ± 2.12 | +19% |
 
 test-other: segments and mean length (s): 0: 2939 x 7, 30: 542 x 35, 60: 283 x 68, 120: 129 x 149, 240: 64 x 300, 480: 33 x 583
 
-Peak GPU memory at the ~480 s target (test-other, ~10 min pieces): Mamba models and the sinusoidal Transformer
-1.5 GiB; Conformer and relative Transformer 14.5 GiB (float32 relative scores, quadratic in length).
+Peak GPU memory at the ~480 s target (test-other, ~10 min pieces): Mamba models, both ConMamba variants and the
+sinusoidal Transformer 1.5 GiB; Conformer and relative Transformer 14.5 GiB (float32 relative scores, quadratic in length).
 
 Reading: every model loses accuracy on long input, Mamba included. Both Mamba variants degrade about as much as
 the Conformer (+11-14% vs +8-13% relative) and less than either Transformer, so the gap to the relative
 Transformer widens from ~1.5 to ~3.5 points on test-clean while the Conformer stays ahead throughout.
+
+ConMamba on long input: both variants keep the 1.5 GiB peak (versus 14.5 GiB for the Conformer) and decode a
+~10 min piece in ~22 s versus ~41 s, but they lose accuracy faster than either the Conformer or plain Mamba
+(+20-23% relative at ~480 s) and the loss differs between seeds: at ~480 s on test-other the attentive-mixer
+seeds give 49.0 / 41.8 / 43.8 and the Mamba2-mixer seeds 44.1 / 42.5 / 49.1, against 39.1-39.4 for the three
+Conformer seeds. On ~10 min input the hybrid is therefore worse than the Conformer and no better than plain
+Attentive Mamba. Why is not established; the mixer sees ~35 s at most in training, and a per-seed failure
+to extrapolate the state, interacting with BatchNorm in the conv module, is a hypothesis that has not been tested.
+
+## ConMamba: Conformer block with a bidirectional Mamba-family mixer instead of self-attention
+
+Same data, recipe and seeds as above; `configs/conmamba_*.yaml`, 5 x 256, d_state 64, expand 2, window 4.
+Runs in `runs/ls100_conmamba/`.
+
+| Encoder | Params (M) | dev-clean | dev-other | test-clean | test-other | Train audio-s/s | Latency p50 ms |
+|---|---|---|---|---|---|---|---|
+| Conformer, 5 x 256 | 9.85 | 15.43 ± 0.16 | 35.37 ± 0.03 | 15.78 ± 0.10 | 36.35 ± 0.13 | 3650 | 9.8 |
+| ConMamba, Attentive Mamba mixer | 10.38 | 15.44 ± 0.10 | 36.43 ± 0.09 | 15.96 ± 0.08 | 37.49 ± 0.03 | 3553 | 14.3 |
+| ConMamba, Mamba2 mixer | 10.36 | 15.82 ± 0.14 | 36.85 ± 0.12 | 16.25 ± 0.02 | 37.85 ± 0.22 | 4691 | 13.5 |
+| Attentive Mamba (w=4) | 9.76 | 16.62 ± 0.57 | 38.49 ± 0.72 | 17.02 ± 0.63 | 39.51 ± 0.43 | 1849 | 29.9 |
+
+Welch p-values (dev-clean / dev-other / test-clean / test-other):
+
+- ConMamba-attentive vs Conformer: 0.878 / 0.001 / 0.077 / 0.003
+- ConMamba-Mamba2 vs Conformer: 0.036 / 0.001 / 0.011 / 0.001
+- ConMamba-attentive vs ConMamba-Mamba2: 0.022 / 0.010 / 0.017 / 0.100
+- ConMamba-attentive vs plain Attentive Mamba: 0.067 / 0.036 / 0.096 / 0.014
+
+Reading, three seeds each: on utterance-length input the Conformer macaron/conv block closes most of the gap
+between Mamba and the Conformer. With the attentive mixer the hybrid ties the Conformer on dev-clean and is
+~0.2 behind on test-clean, but it is ~1.1 points worse on both "other" sets (p <= 0.003). Local channel-wise
+attention beats plain conv1d inside the hybrid as well (by ~0.3-0.4 points, p ~0.02 on three of four sets).
+Training was stable for all six runs (max grad norm after warm-up <= 5.4).
+

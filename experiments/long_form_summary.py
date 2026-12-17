@@ -1,6 +1,7 @@
 """Markdown tables from runs/long_form/*.json: WER by input length, mean ± sd over seeds."""
 
 import json
+import re
 import statistics as st
 import sys
 from pathlib import Path
@@ -8,20 +9,23 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from long_form import SPLITS, TARGETS
 
+# Regular expressions over the run path: ConMamba run names alone would collide with the plain Mamba runs.
 GROUPS = {
-    "Attentive Mamba (w=4)": "attentive_w4_bi",
-    "Mamba2": "mamba2_bi",
-    "Conformer, 5 x 256": "conformer_5L",
-    "Transformer, relative": "transformer_rel",
-    "Transformer, sinusoidal": "transformer_s",
+    "Attentive Mamba (w=4)": r"/attentive_w4_bi",
+    "Mamba2": r"/mamba2_bi",
+    "Conformer, 5 x 256": r"/conformer_5L_s",
+    "ConMamba, Attentive Mamba": r"ls100_conmamba/attentive_mamba_s",
+    "ConMamba, Mamba2": r"ls100_conmamba/mamba2_s",
+    "Transformer, relative": r"/transformer_rel_s",
+    "Transformer, sinusoidal": r"/transformer_s\d",
 }
 res = {}
 for f in sorted(Path("runs/long_form").glob("gpu*.json")):
     res |= json.loads(f.read_text())
 
 
-def runs_of(prefix):
-    return [r for run, r in res.items() if Path(run).name.startswith(prefix)]
+def runs_of(pattern):
+    return [r for run, r in res.items() if re.search(pattern, run)]
 
 
 for split in SPLITS:
