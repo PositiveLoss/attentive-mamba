@@ -43,7 +43,8 @@ def train_pid(run):
 
 
 def handle(run, r, ctx):
-    name = f"attmamba-ls100-{run}" if not root.name.startswith("ls100_conmamba") else f"conmamba-ls100-{run}"
+    family = next((f for f in ("conmamba", "conformer") if f in root.name), "attmamba")
+    name = f"{family}-ls100-{run}"
     if r["kind"] == "start":
         ctx["total"] = r["total_steps"]
         pid = train_pid(run)
