@@ -21,6 +21,7 @@ MODES = (
     + [dict(bidirectional_merge="concat"), dict(ffn_mult=4), dict(norm="layernorm"), dict(architecture="mamba2")]
     + [dict(architecture=a, ffn_mult=4, norm="layernorm") for a in ("transformer", "conformer")]
     + [dict(architecture="transformer", ffn_mult=4, positions="relative")]
+    + [dict(architecture="conformer", ffn_mult=4, conformer_mixer=m, d_conv=4) for m in ("attentive_mamba", "mamba2")]
 )
 
 
@@ -54,13 +55,19 @@ def test_directionality(bidirectional, sees_future):
     assert bool(grad(x)[0, 9:].abs().sum() > 0) == sees_future
 
 
-@pytest.mark.parametrize("arch", ["transformer", "conformer"])
+@pytest.mark.parametrize("arch", ["transformer", "conformer", "attentive_mamba", "mamba2"])
 def test_attention_baselines_see_full_context(arch):
     from attentive_mamba.encoder import Encoder
 
-    enc = Encoder(small(architecture=arch, ffn_mult=4).model).eval()
+    kw = (
+        dict(architecture=arch)
+        if arch in ("transformer", "conformer")
+        else dict(architecture="conformer", conformer_mixer=arch)
+    )
+    enc = Encoder(small(ffn_mult=4, **kw).model).eval()
     x = torch.randn(1, 20, 32, requires_grad=True)
-    enc(x, torch.tensor([20]))[0, 8].sum().backward()
+    # A weighted sum: the plain sum of a LayerNorm output is constant, so its gradient would be zero.
+    (enc(x, torch.tensor([20]))[0, 8] * torch.randn(32)).sum().backward()
     assert (grad(x)[0].abs().sum(-1) > 0).all()
 
 

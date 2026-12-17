@@ -3,7 +3,8 @@
 Transformer: Vaswani et al. 2017 encoder layer, pre-norm. Absolute sinusoidal positions (added once by
              Encoder), or optionally the Conformer's relative attention.
 Conformer:   Gulati et al. 2020, half-step FFNs, Transformer-XL relative positions, BatchNorm in the conv module.
-Both take (x, lengths, pad) like EncoderLayer, see the whole utterance, and ignore padding at inference.
+ConMamba:    the Conformer with its self-attention replaced by a bidirectional Mamba2-family mixer.
+All take (x, lengths, pad) like EncoderLayer, see the whole utterance, and ignore padding at inference.
 """
 
 from __future__ import annotations
@@ -116,18 +117,44 @@ class ConvModule(nn.Module):
         return self.dropout(self.project(x))
 
 
+class BidirectionalMixer(nn.Module):
+    """One Mamba2-family mixer run forward and on the reversed sequence, outputs added ("shared" mode)."""
+
+    def __init__(self, cfg: ModelConfig):
+        super().__init__()
+        from dataclasses import replace
+
+        from .encoder import build_mixer
+
+        self.mixer = build_mixer(replace(cfg, architecture=cfg.conformer_mixer))
+
+    def forward(self, x, lengths, pad):
+        from .encoder import reverse_valid
+
+        x = x.masked_fill(pad, 0)
+        f, b = self.mixer(torch.cat([x, reverse_valid(x, lengths)])).chunk(2)
+        return f + reverse_valid(b, lengths)
+
+
 class ConformerLayer(nn.Module):
     def __init__(self, cfg: ModelConfig):
         super().__init__()
         self.ffn_in, self.ffn_out = feed_forward(cfg, nn.SiLU()), feed_forward(cfg, nn.SiLU())
         self.norm = nn.LayerNorm(cfg.d_model)
-        self.attn = SelfAttention(cfg, relative=True)
+        if cfg.conformer_mixer == "attention":
+            self.attn = SelfAttention(cfg, relative=True)
+        elif cfg.conformer_mixer in ("attentive_mamba", "mamba2"):
+            self.attn = BidirectionalMixer(cfg)
+        else:
+            raise ValueError("model.conformer_mixer must be attention, attentive_mamba or mamba2")
         self.dropout = nn.Dropout(cfg.dropout)
         self.conv = ConvModule(cfg)
         self.norm_out = nn.LayerNorm(cfg.d_model)
 
     def forward(self, x, lengths, pad):
         x = x + 0.5 * self.ffn_in(x)
-        x = x + self.dropout(self.attn(self.norm(x), pad))
+        h = self.norm(x)
+        h = self.attn(h, lengths, pad) if isinstance(self.attn, BidirectionalMixer) else self.attn(h, pad)
+        x = x + self.dropout(h)
         x = x + self.conv(x, pad)
         return self.norm_out(x + 0.5 * self.ffn_out(x)).masked_fill(pad, 0)
