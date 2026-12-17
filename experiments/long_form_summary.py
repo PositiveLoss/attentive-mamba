@@ -16,6 +16,9 @@ GROUPS = {
     "Conformer, 5 x 256": r"/conformer_5L_s",
     "ConMamba, Attentive Mamba": r"ls100_conmamba/attentive_mamba_s",
     "ConMamba, Mamba2": r"ls100_conmamba/mamba2_s",
+    "ConMamba, Attentive, LayerNorm conv": r"ls100_conmamba_long/ln_s",
+    "ConMamba, Attentive, packed 30-120 s": r"ls100_conmamba_long/concat_s",
+    "Conformer, packed 30-120 s": r"ls100_conformer_concat/conformer_concat_s",
     "Transformer, relative": r"/transformer_rel_s",
     "Transformer, sinusoidal": r"/transformer_s\d",
 }

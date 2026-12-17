@@ -16,6 +16,9 @@ MODELS = {
     "Conformer, 5 x 256": [f"runs/ls100_attention/conformer_5L_s{s}" for s in range(3)],
     "ConMamba, Attentive Mamba mixer": [f"runs/ls100_conmamba/attentive_mamba_s{s}" for s in range(3)],
     "ConMamba, Mamba2 mixer": [f"runs/ls100_conmamba/mamba2_s{s}" for s in range(3)],
+    "ConMamba, Attentive, LayerNorm conv": [f"runs/ls100_conmamba_long/ln_s{s}" for s in range(3)],
+    "ConMamba, Attentive, packed 30-120 s": [f"runs/ls100_conmamba_long/concat_s{s}" for s in range(3)],
+    "Conformer, packed 30-120 s": [f"runs/ls100_conformer_concat/conformer_concat_s{s}" for s in range(3)],
     "Transformer, relative positions": [f"runs/ls100_attention/transformer_rel_s{s}" for s in range(3)],
     "Transformer, sinusoidal positions": [f"runs/ls100_attention/transformer_s{s}" for s in range(3)],
 }
