@@ -112,3 +112,41 @@ configurations were abandoned before these numbers, while the Mamba recipe was n
   was not isolated.
 - Transformer with sinusoidal positions is kept in the table as the textbook model; a 2,900-step probe showed
   relative positions as the only change among seven (lr, warmup, layer shape, position scaling) that helped.
+
+## Long-form recognition (concatenated test utterances)
+
+`experiments/long_form.py` joins consecutive test utterances of one speaker (reading order, no inserted
+silence) until each piece reaches the target length; each target re-cuts the whole set, so all columns score the
+same words. Best checkpoints of the runs above, greedy CTC, bf16, one piece per batch at the longest targets.
+All models were trained on utterances of at most 17 s.
+
+test-clean: WER % (mean ± sd over 3 seeds); change relative to the original utterances
+
+| Encoder | utterances | ~30 s | ~60 s | ~120 s | ~240 s | ~480 s | Change at the longest |
+|---|---|---|---|---|---|---|---|
+| Attentive Mamba (w=4) | 17.02 ± 0.62 | 17.06 ± 0.61 | 17.75 ± 0.61 | 18.43 ± 0.54 | 19.06 ± 0.29 | 19.36 ± 0.20 | +14% |
+| Mamba2 | 18.27 ± 0.23 | 18.25 ± 0.20 | 18.95 ± 0.23 | 19.84 ± 0.35 | 20.51 ± 0.37 | 20.88 ± 0.26 | +14% |
+| Conformer, 5 x 256 | 15.77 ± 0.10 | 15.38 ± 0.16 | 15.66 ± 0.21 | 16.20 ± 0.18 | 17.13 ± 0.10 | 17.77 ± 0.11 | +13% |
+| Transformer, relative | 18.55 ± 0.57 | 18.49 ± 0.57 | 19.08 ± 0.90 | 20.45 ± 1.31 | 21.99 ± 1.35 | 22.83 ± 1.52 | +23% |
+| Transformer, sinusoidal | 39.01 ± 2.82 | 39.98 ± 2.98 | 41.66 ± 3.12 | 45.38 ± 3.16 | 49.96 ± 2.97 | 52.96 ± 2.79 | +36% |
+
+test-clean: segments and mean length (s): 0: 2620 x 7, 30: 535 x 36, 60: 277 x 70, 120: 128 x 152, 240: 65 x 299, 480: 40 x 486
+
+test-other: WER % (mean ± sd over 3 seeds); change relative to the original utterances
+
+| Encoder | utterances | ~30 s | ~60 s | ~120 s | ~240 s | ~480 s | Change at the longest |
+|---|---|---|---|---|---|---|---|
+| Attentive Mamba (w=4) | 39.50 ± 0.42 | 38.78 ± 0.42 | 39.77 ± 0.37 | 41.32 ± 0.26 | 42.82 ± 0.16 | 43.78 ± 0.32 | +11% |
+| Mamba2 | 41.10 ± 0.31 | 40.30 ± 0.27 | 41.31 ± 0.31 | 43.15 ± 0.48 | 44.75 ± 0.57 | 45.78 ± 0.95 | +11% |
+| Conformer, 5 x 256 | 36.36 ± 0.13 | 35.32 ± 0.16 | 35.70 ± 0.16 | 36.88 ± 0.06 | 37.99 ± 0.17 | 39.30 ± 0.13 | +8% |
+| Transformer, relative | 39.56 ± 0.44 | 38.78 ± 0.62 | 39.60 ± 0.99 | 41.68 ± 1.46 | 43.62 ± 1.86 | 45.58 ± 1.80 | +15% |
+| Transformer, sinusoidal | 58.41 ± 2.00 | 58.54 ± 2.25 | 59.75 ± 2.27 | 62.67 ± 2.43 | 65.94 ± 2.26 | 69.42 ± 2.12 | +19% |
+
+test-other: segments and mean length (s): 0: 2939 x 7, 30: 542 x 35, 60: 283 x 68, 120: 129 x 149, 240: 64 x 300, 480: 33 x 583
+
+Peak GPU memory at the ~480 s target (test-other, ~10 min pieces): Mamba models and the sinusoidal Transformer
+1.5 GiB; Conformer and relative Transformer 14.5 GiB (float32 relative scores, quadratic in length).
+
+Reading: every model loses accuracy on long input, Mamba included. Both Mamba variants degrade about as much as
+the Conformer (+11-14% vs +8-13% relative) and less than either Transformer, so the gap to the relative
+Transformer widens from ~1.5 to ~3.5 points on test-clean while the Conformer stays ahead throughout.
