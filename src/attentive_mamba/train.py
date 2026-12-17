@@ -24,7 +24,15 @@ from torch.utils.tensorboard import SummaryWriter
 
 from .config import Config
 from .ctc import CTCModel, ctc_loss_sum, greedy_decode, word_errors
-from .data import BPETokenizer, BucketBatchSampler, CharTokenizer, SpeechDataset, collate, load_manifest
+from .data import (
+    BPETokenizer,
+    BucketBatchSampler,
+    CharTokenizer,
+    SpeechDataset,
+    collate,
+    load_manifest,
+    pack_consecutive,
+)
 
 AMP = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": None}
 
@@ -131,6 +139,8 @@ def main():
     if ddp and main_rank:
         dist.barrier()
     tok = build_tokenizer(cfg, out, train_items, rank)
+    # Packed after the tokenizer is trained, so the BPE model matches the unpacked runs.
+    train_items = pack_consecutive(train_items, cfg.data.concat_prob, cfg.data.concat_max_seconds, t.seed)
     train_set, valid_set = (SpeechDataset(cfg.data.root, i, tok) for i in (train_items, valid_items))
     sampler = BucketBatchSampler([i["seconds"] for i in train_items], t.batch_seconds, t.seed, rank, world)
     kw: dict[str, Any] = dict(collate_fn=collate, num_workers=cfg.data.num_workers, pin_memory=True)

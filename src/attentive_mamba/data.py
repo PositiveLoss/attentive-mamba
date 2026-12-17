@@ -37,6 +37,46 @@ def load_manifest(root: str, split: str) -> list[dict]:
     return [json.loads(x) for x in cache.read_text().splitlines()]
 
 
+def pack_consecutive(items: list[dict], prob: float, max_seconds: float, seed: int) -> list[dict]:
+    """Join consecutive utterances of one chapter into longer training pieces.
+
+    Walking each chapter in id order, a piece starts with probability ``prob`` and then takes the following
+    utterances until it reaches a target drawn uniformly from [max_seconds / 4, max_seconds] (never exceeding
+    ``max_seconds``); otherwise the utterance stays alone. The total audio is unchanged, and the packing is fixed
+    for the whole run, so it depends only on ``seed``.
+    """
+    if prob <= 0:
+        return items
+    rng = random.Random(seed)
+    chapters: dict[str, list[dict]] = {}
+    for it in sorted(items, key=lambda i: i["id"]):
+        chapters.setdefault(it["id"].rsplit("-", 1)[0], []).append(it)
+    out = []
+    for group in chapters.values():
+        i = 0
+        while i < len(group):
+            piece, i = [group[i]], i + 1
+            if rng.random() < prob:
+                target = rng.uniform(max_seconds / 4, max_seconds)
+                total = piece[0]["seconds"]
+                while i < len(group) and total < target and total + group[i]["seconds"] <= max_seconds:
+                    piece.append(group[i])
+                    total += group[i]["seconds"]
+                    i += 1
+            if len(piece) == 1:
+                out.append(piece[0])
+            else:
+                out.append(
+                    dict(
+                        id=piece[0]["id"],
+                        paths=[p["path"] for p in piece],
+                        seconds=sum(p["seconds"] for p in piece),
+                        text=" ".join(p["text"] for p in piece),
+                    )
+                )
+    return out
+
+
 class CharTokenizer:
     chars = " 'ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     vocab_size = len(chars) + 1  # 0 = CTC blank
@@ -84,8 +124,9 @@ class SpeechDataset(Dataset):
         return len(self.items)
 
     def __getitem__(self, i):
-        wav, _ = sf.read(str(self.root / self.items[i]["path"]), dtype="float32")
-        return i, torch.from_numpy(wav), torch.tensor(self.tokens[i])
+        it = self.items[i]
+        parts = [sf.read(str(self.root / p), dtype="float32")[0] for p in it.get("paths", [it.get("path")])]
+        return i, torch.from_numpy(np.concatenate(parts)), torch.tensor(self.tokens[i])
 
 
 def collate(batch):

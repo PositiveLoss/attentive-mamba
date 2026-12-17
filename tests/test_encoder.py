@@ -22,6 +22,7 @@ MODES = (
     + [dict(architecture=a, ffn_mult=4, norm="layernorm") for a in ("transformer", "conformer")]
     + [dict(architecture="transformer", ffn_mult=4, positions="relative")]
     + [dict(architecture="conformer", ffn_mult=4, conformer_mixer=m, d_conv=4) for m in ("attentive_mamba", "mamba2")]
+    + [dict(architecture="conformer", ffn_mult=4, conformer_mixer="attentive_mamba", conv_norm="layernorm")]
 )
 
 

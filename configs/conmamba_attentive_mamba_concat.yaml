@@ -1,0 +1,24 @@
+# ConMamba (Attentive Mamba mixer) trained with ~half of the audio packed into 30-120 s pieces of consecutive
+# utterances of one chapter (data.pack_consecutive); validation stays on single utterances.
+model:
+  architecture: conformer
+  conformer_mixer: attentive_mamba
+  d_model: 256
+  n_layers: 5
+  ffn_mult: 4
+  conv_kernel: 31
+  d_state: 64
+  expand: 2
+  attention_window: 4
+  norm: layernorm
+  dropout: 0.1
+audio:
+  feature_type: log_mel
+  n_mels: 80
+  subsampling: conv2d_4x
+data:
+  root: /data/librispeech/LibriSpeech
+  train: [train-clean-100]
+  valid: [dev-clean]
+  concat_prob: 0.15
+  concat_max_seconds: 120.0

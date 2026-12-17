@@ -106,14 +106,20 @@ class ConvModule(nn.Module):
         self.norm = nn.LayerNorm(d)
         self.expand = nn.Linear(d, 2 * d)
         # No bias: BatchNorm cancels it, so its gradient is pure rounding noise, which Adam turns into full steps.
+        # Kept off for LayerNorm too, whose own shift follows the conv.
         self.depthwise = nn.Conv1d(d, d, cfg.conv_kernel, padding=cfg.conv_kernel // 2, groups=d, bias=False)
-        self.batch_norm = nn.BatchNorm1d(d)
+        if cfg.conv_norm not in ("batchnorm", "layernorm"):
+            raise ValueError(f"conv_norm must be batchnorm or layernorm, not {cfg.conv_norm}")
+        self.batch_norm = nn.BatchNorm1d(d) if cfg.conv_norm == "batchnorm" else None
+        self.layer_norm = nn.LayerNorm(d) if cfg.conv_norm == "layernorm" else None
         self.project = nn.Linear(d, d)
         self.dropout = nn.Dropout(cfg.dropout)
 
     def forward(self, x, pad):
         x = F.glu(self.expand(self.norm(x)), dim=-1).masked_fill(pad, 0)
-        x = F.silu(self.batch_norm(self.depthwise(x.mT))).mT
+        x = self.depthwise(x.mT)
+        x = self.batch_norm(x).mT if self.batch_norm is not None else self.layer_norm(x.mT)  # type: ignore[misc]
+        x = F.silu(x)
         return self.dropout(self.project(x))
 
 

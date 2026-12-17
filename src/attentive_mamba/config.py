@@ -32,6 +32,7 @@ class ModelConfig:
     n_heads: int = 4  # transformer and conformer baselines only
     conv_kernel: int = 31  # conformer baseline only
     conformer_mixer: str = "attention"  # attention | attentive_mamba | mamba2 (bidirectional, shared, as above)
+    conv_norm: str = "batchnorm"  # batchnorm | layernorm, after the Conformer depthwise conv
     positions: str = "absolute"  # transformer baseline only: absolute (sinusoidal) | relative (Transformer-XL)
 
 
@@ -63,6 +64,9 @@ class DataConfig:
     max_seconds: float = 17.0
     max_train_utts: int | None = None
     max_valid_utts: int | None = None
+    # Not in the paper: training pieces made of consecutive utterances of one chapter (see data.pack_consecutive).
+    concat_prob: float = 0.0
+    concat_max_seconds: float = 120.0
     num_workers: int = 6
 
 
