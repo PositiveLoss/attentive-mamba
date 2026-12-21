@@ -123,14 +123,18 @@ class Encoder(nn.Module):
         self.grad_checkpoint = cfg.grad_checkpoint
         self.absolute_positions = cfg.architecture == "transformer" and cfg.positions == "absolute"
 
-    def forward(self, x, lengths):
+    def forward(self, x, lengths, inter_layer=None):
+        """With inter_layer (1-based), also returns that layer's output: (out, intermediate)."""
         pad = lengths_to_padding_mask(lengths, x.shape[1])[..., None]
         if self.absolute_positions:
             x = x * x.shape[-1] ** 0.5 + sinusoids(torch.arange(x.shape[1], device=x.device), x.shape[-1]).to(x.dtype)
         x = self.dropout(x).masked_fill(pad, 0)
-        for layer in self.layers:
+        inter = None
+        for k, layer in enumerate(self.layers, 1):
             if self.grad_checkpoint and self.training:
                 x = checkpoint(layer, x, lengths, pad, use_reentrant=False)
             else:
                 x = layer(x, lengths, pad)
-        return self.norm(x)
+            if k == inter_layer:
+                inter = x
+        return self.norm(x) if inter_layer is None else (self.norm(x), inter)

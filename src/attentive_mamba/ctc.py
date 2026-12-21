@@ -24,12 +24,20 @@ class CTCModel(nn.Module):
         self.subsample = Conv2dSubsampling(cfg.audio.n_mels, cfg.model.d_model, cfg.audio.subsampling_channels)
         self.encoder = Encoder(cfg.model)
         self.head = nn.Linear(cfg.model.d_model, vocab_size)
+        m = cfg.model
+        self.inter_layer = (m.inter_ctc_layer or m.n_layers // 2) if m.inter_ctc_weight > 0 else None
+        self.inter_norm = nn.LayerNorm(m.d_model) if self.inter_layer else None
 
-    def forward(self, wav, wav_lengths):
-        """(B, samples), (B,) -> float32 log-probs (B, T, V), (B,) lengths."""
+    def forward(self, wav, wav_lengths, inter=False):
+        """(B, samples), (B,) -> float32 log-probs (B, T, V), (B,) lengths.
+        With inter (and model.inter_ctc_weight > 0), also the intermediate layer's log-probs from the same head."""
         x, n = self.features(wav, wav_lengths)
         x, n = self.subsample(self.augment(x, n), n)
-        return self.head(self.encoder(x, n)).float().log_softmax(-1), n
+        if not (inter and self.inter_layer):
+            return self.head(self.encoder(x, n)).float().log_softmax(-1), n
+        x, mid = self.encoder(x, n, self.inter_layer)
+        lp = self.head(x).float().log_softmax(-1)
+        return lp, n, self.head(self.inter_norm(mid)).float().log_softmax(-1)
 
 
 def ctc_loss_sum(log_probs, lengths, targets, target_lengths):

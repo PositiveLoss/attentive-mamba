@@ -29,6 +29,9 @@ class ModelConfig:
     norm: str = "rmsnorm"  # (A5) rmsnorm | layernorm
     implementation: str = "optimized"  # optimized (CUDA) | reference (any device, slow)
     grad_checkpoint: bool = False
+    # Not in the paper: intermediate CTC (Lee & Watanabe 2021), the shared head on a normed middle layer.
+    inter_ctc_weight: float = 0.0  # loss = (1 - w) * final CTC + w * intermediate CTC; 0 = off
+    inter_ctc_layer: int | None = None  # output of this layer (1-based); None = n_layers // 2
     n_heads: int = 4  # transformer and conformer baselines only
     conv_kernel: int = 31  # conformer baseline only
     conformer_mixer: str = "attention"  # attention | attentive_mamba | mamba2 (bidirectional, shared, as above)
@@ -58,7 +61,9 @@ class DataConfig:
     root: str = "data/LibriSpeech"
     train: list[str] = dc.field(default_factory=lambda: ["train-clean-100"])
     valid: list[str] = dc.field(default_factory=lambda: ["dev-clean"])
-    tokenizer: str = "bpe"  # (A8) bpe | char
+    tokenizer: str = "bpe"  # (A8) bpe | char | pretrained (SentencePiece model at tokenizer_model, used as is)
+    tokenizer_model: str | None = None
+    languages: list[str] = dc.field(default_factory=list)  # pretrained only: one tag token per language
     vocab_size: int = 256
     min_seconds: float = 1.0
     max_seconds: float = 17.0
@@ -67,6 +72,10 @@ class DataConfig:
     # Not in the paper: training pieces made of consecutive utterances of one chapter (see data.pack_consecutive).
     concat_prob: float = 0.0
     concat_max_seconds: float = 120.0
+    # Not in the paper: synthetic code-switching, clips of different languages joined (see data.mix_languages).
+    codeswitch_prob: float = 0.0
+    codeswitch_max_seconds: float = 30.0
+    valid_codeswitch: str | None = None  # a valid split to also score as fully mixed pieces ("<split>-cs")
     num_workers: int = 6
 
 
@@ -86,7 +95,10 @@ class TrainConfig:  # (A7) nothing here is reported by the paper
     log_every: int = 50
     save_every: int = 1000
     valid_every_epochs: int = 1
+    init_from: str | None = None  # model weights to start from (not optimizer state); ignored when resuming
+    sorted_epochs: int = 0  # SortaGrad: the first epochs go from short to long batches, unshuffled
     max_steps: int | None = None  # stop early without changing the LR schedule
+    select_metric: str | None = None  # best.pt by this valid metric, e.g. "fleurs-dev/uk/wer"; None = first split's wer
 
 
 @dc.dataclass

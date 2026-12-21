@@ -6,6 +6,7 @@ Progress is kept in ROOT/mlbot_state.json, so a restart neither repeats nor lose
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -42,9 +43,19 @@ def train_pid(run):
     return next((pid for pid, ppid in found.items() if ppid not in found), None)
 
 
+YODAS = "yodas" in root.name
+XL = "yodas_xl" in root.name  # 50h + 650h + 820h
+# Validation metrics forwarded besides the selected "wer", as key=value with "/" and "-" turned into "_".
+EXTRA = re.compile(r"^(fleurs-dev|dev|dev-cs)/((uk|ru|en)/wer|wer|lid_acc|cs_tag_seq_acc)$")
+
+
 def handle(run, r, ctx):
     family = next((f for f in ("conmamba", "conformer") if f in root.name), "attmamba")
-    name = f"{family}-ls100-{run}"
+    if run.startswith("conformer"):
+        family = "conformer"
+    name = f"{family}-yodas{'-xl' if XL else ''}-{run}" if YODAS else f"{family}-ls100-{run}"
+    data = f"yodas-tinyasr-{'50h+650h+820h' if XL else '50h'} uk/ru/en" if YODAS else "LibriSpeech train-clean-100"
+    target = "FLEURS-dev uk" if YODAS else "dev-clean"
     if r["kind"] == "start":
         ctx["total"] = r["total_steps"]
         pid = train_pid(run)
@@ -59,7 +70,7 @@ def handle(run, r, ctx):
             (root / f"{run}.out").resolve(),
             *(["--pid", pid] if pid else []),
             "--note",
-            f"{run}, LibriSpeech train-clean-100, {r['params'] / 1e6:.1f}M params, CTC greedy, WER % on dev-clean",
+            f"{run}, {data}, {r['params'] / 1e6:.1f}M params, CTC greedy, WER % on {target}",
         )
     if r["kind"] == "valid":
         return mlbot(
@@ -74,10 +85,14 @@ def handle(run, r, ctx):
             "--note",
             f"epoch {r['epoch']}",
             f"wer={r['wer']:.2f}",
-            f"nll_per_token={r['nll_per_token']:.4f}",
+            *(
+                [f"nll_per_token={r['nll_per_token']:.4f}"]
+                if "nll_per_token" in r
+                else [f"{re.sub('[/-]', '_', k)}={v:.2f}" for k, v in r.items() if EXTRA.match(k)]
+            ),
         )
     if r["kind"] == "done":
-        return mlbot("finish", name, "--status", "ok", "--note", f"best dev-clean WER {r['best_wer']:.2f}%")
+        return mlbot("finish", name, "--status", "ok", "--note", f"best {target} WER {r['best_wer']:.2f}%")
     return True
 
 
@@ -97,7 +112,12 @@ def poll():
             s = json.loads(ev.read_text())["splits"]
             ctx["final"] = mlbot(
                 "send",
-                f"{run}: final WER % (best checkpoint)  " + "  ".join(f"{k} {v['wer']:.2f}" for k, v in s.items()),
+                f"{run}: final WER % (best checkpoint)  "
+                + "  ".join(
+                    f"{k} {v['wer']:.2f}"
+                    + (f" (uk {v['uk/wer']:.2f})" if "uk/wer" in v and ("ru/wer" in v or "en/wer" in v) else "")
+                    for k, v in s.items()
+                ),
             )
             clean &= ctx["final"]
     tmp = state_file.with_suffix(".tmp")

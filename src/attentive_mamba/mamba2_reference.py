@@ -39,6 +39,23 @@ def ssd_recurrence(x, dt, A, B, C, D):
     return torch.stack(ys, 1)
 
 
+def ssd_quadratic(x, dt, A, B, C, D):
+    """ssd_recurrence in closed form, the SSD "attention" form (Mamba2 paper, Sec. 3): no loop over time, so it
+    exports to ONNX with a dynamic length. y_t = sum_{s<=t} (C_t . B_s) exp(sum_{s<r<=t} dt_r A) dt_s x_s + D x_t.
+    O(T^2) time and memory: ~110 MB per layer for 30 s of audio (T = 750 frames, 24 heads, both directions)."""
+    length, h = x.shape[1:3]
+    g = B.shape[2]
+    B = B.repeat_interleave(h // g, dim=2)  # b,l,h,n
+    C = C.repeat_interleave(h // g, dim=2)
+    D = D[:, None] if D.dim() == 1 else D
+    cs = (dt * A).cumsum(1)  # b,l,h: log of the decay accumulated up to each step
+    t = torch.arange(length, device=x.device)
+    causal = (t[:, None] >= t[None, :])[None, :, :, None]  # 1,t,s,1
+    decay = torch.exp((cs[:, :, None] - cs[:, None]).masked_fill(~causal, -torch.inf))  # b,t,s,h
+    scores = torch.einsum("bthn,bshn->btsh", C, B) * decay * dt[:, None]
+    return torch.einsum("btsh,bshp->bthp", scores, x) + D * x
+
+
 class _GatedRMSNorm(nn.Module):
     def __init__(self, dim, group_size, eps=1e-5, norm_before_gate=False, **kw):
         super().__init__()
@@ -91,6 +108,7 @@ class Mamba2Reference(nn.Module):
         self.dt_limit, self.rmsnorm = dt_limit, rmsnorm
         self.D_has_hdim = D_has_hdim
         self.local_mixer, self.post_activation = local_mixer, post_activation
+        self.scan = "recurrence"  # or "quadratic": the same maths without a loop over time (ONNX export)
         self.conv_dim = self.d_ssm + 2 * ngroups * d_state
         self.in_proj = nn.Linear(d_model, self.d_ssm + self.conv_dim + self.nheads, bias=bias, **kw)
         if local_mixer == "conv":
@@ -125,7 +143,7 @@ class Mamba2Reference(nn.Module):
         x, B, C = xBC.split([self.d_ssm, gs, gs], -1)
         dt = F.softplus(dt + self.dt_bias).clamp(*self.dt_limit)
         D = self.D.unflatten(0, (self.nheads, self.headdim)) if self.D_has_hdim else self.D
-        y = ssd_recurrence(
+        y = (ssd_quadratic if self.scan == "quadratic" else ssd_recurrence)(
             x.unflatten(-1, (self.nheads, self.headdim)),
             dt,
             -torch.exp(self.A_log),

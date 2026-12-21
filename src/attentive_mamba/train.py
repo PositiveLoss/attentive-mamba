@@ -28,9 +28,13 @@ from .data import (
     BPETokenizer,
     BucketBatchSampler,
     CharTokenizer,
+    PretrainedSPTokenizer,
     SpeechDataset,
+    clean_target,
     collate,
     load_manifest,
+    mix_languages,
+    normalize_for_wer,
     pack_consecutive,
 )
 
@@ -40,6 +44,9 @@ AMP = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": None}
 def build_tokenizer(cfg: Config, out: Path, train_items, rank=0):
     if cfg.data.tokenizer == "char":
         return CharTokenizer()
+    if cfg.data.tokenizer == "pretrained":
+        assert cfg.data.tokenizer_model, "data.tokenizer_model is required"
+        return PretrainedSPTokenizer(cfg.data.tokenizer_model, cfg.data.languages)
     path = out / "bpe.model"
     if rank == 0 and not path.exists():
         BPETokenizer.train((i["text"] for i in train_items), cfg.data.vocab_size, path)
@@ -63,35 +70,76 @@ def lr_at(step, total, t):
     return t.lr * (t.min_lr_ratio + (1 - t.min_lr_ratio) * 0.5 * (1 + math.cos(math.pi * frac)))
 
 
+def load_valid(cfg: Config, name: str) -> list[dict]:
+    """A valid split; "<split>-cs" is <split> with every clip in a fixed mixed-language piece (up to 60 s)."""
+    if name.endswith("-cs"):
+        return mix_languages(load_manifest(cfg.data.root, name[:-3]), 1.0, 60.0, seed=0)[: cfg.data.max_valid_utts]
+    return load_manifest(cfg.data.root, name)[: cfg.data.max_valid_utts]
+
+
+def _tags(seq):
+    return [x for k, x in enumerate(seq) if k == 0 or seq[k - 1] != x]
+
+
+def score(items, hyp_ids, tokenizer) -> dict[str, Any]:
+    """WER on normalised text (lower case, no punctuation), overall and per language; with language tags, the
+    first tag's accuracy on single-language clips and the tag sequence's accuracy on mixed pieces."""
+    hyps = [tokenizer.decode(h) for h in hyp_ids]
+    refs = [i["text"] for i in items]
+    langs = [i.get("language") for i in items]
+    norm = [(normalize_for_wer(r), normalize_for_wer(h)) for r, h in zip(refs, hyps, strict=True)]
+    e, w = word_errors(*zip(*norm, strict=True)) if norm else (0, 0)
+    ec, wc = word_errors([clean_target(r) for r in refs], hyps) if refs else (0, 0)
+    r: dict[str, Any] = dict(wer=100 * e / max(w, 1), wer_cased=100 * ec / max(wc, 1), errors=e, words=w)
+    for lang in sorted({x for x in langs if x}):
+        sel = [k for k, x in enumerate(langs) if x == lang]
+        le, lw = word_errors([norm[k][0] for k in sel], [norm[k][1] for k in sel])
+        r[f"{lang}/wer"], r[f"{lang}/words"] = 100 * le / max(lw, 1), lw
+    if isinstance(tokenizer, PretrainedSPTokenizer) and tokenizer.languages:
+        pred = [_tags([x for x, _ in tokenizer.segments(h)]) for h in hyp_ids]
+        mono = [k for k, x in enumerate(langs) if x in tokenizer.tag_id]
+        if mono:
+            r["lid_acc"] = 100 * sum(bool(pred[k]) and pred[k][0] == langs[k] for k in mono) / len(mono)
+            r["spurious_switch_rate"] = 100 * sum(len(pred[k]) > 1 for k in mono) / len(mono)
+        mixed = [k for k, x in enumerate(langs) if x == "mixed"]
+        if mixed:
+            ref_tags = [_tags([s["language"] for s in items[k]["segments"]]) for k in mixed]
+            r["cs_tag_seq_acc"] = 100 * sum(pred[k] == t for k, t in zip(mixed, ref_tags, strict=True)) / len(mixed)
+    r["samples"] = list(zip(refs, hyps, strict=True))[:3]
+    return r
+
+
 @torch.no_grad()
 def evaluate(model, loader, dataset, tokenizer, amp, device, hyp_path=None) -> dict[str, Any]:
-    """Greedy CTC WER over this rank's shard, summed across ranks."""
+    """Greedy CTC decoding over every rank's shard, gathered and scored on all ranks."""
     model.eval()
-    refs, hyps, ids, nll, toks = [], [], [], 0.0, 0
+    idx, hyp_ids, nll, toks = [], [], 0.0, 0
     for b in loader:
         with torch.autocast("cuda", dtype=amp, enabled=amp is not None):
             lp, n = model(b["wav"].to(device, non_blocking=True), b["wav_lengths"].to(device))
         nll += ctc_loss_sum(lp, n, b["targets"].to(device), b["target_lengths"].to(device)).item()
         toks += b["target_lengths"].sum().item()
-        hyps += [tokenizer.decode(h) for h in greedy_decode(lp, n)]
-        refs += [dataset.items[i]["text"] for i in b["index"]]
-        ids += [dataset.items[i]["id"] for i in b["index"]]
+        hyp_ids += greedy_decode(lp, n)
+        idx += b["index"]
     model.train()
-    stats = torch.tensor([*word_errors(refs, hyps), nll, toks], dtype=torch.float64, device=device)
+    stats = torch.tensor([nll, toks], dtype=torch.float64, device=device)
     if dist.is_initialized():
         dist.all_reduce(stats)
-    if hyp_path:
+        parts: list[Any] = [None] * dist.get_world_size()
+        dist.all_gather_object(parts, (idx, hyp_ids))
+        idx, hyp_ids = [i for p in parts for i in p[0]], [h for p in parts for h in p[1]]
+    order = sorted(range(len(idx)), key=idx.__getitem__)
+    items, hyp_ids = [dataset.items[idx[k]] for k in order], [hyp_ids[k] for k in order]
+    r = score(items, hyp_ids, tokenizer)
+    if hyp_path and (not dist.is_initialized() or dist.get_rank() == 0):
         Path(hyp_path).write_text(
-            "".join(json.dumps(dict(id=i, ref=r, hyp=h)) + "\n" for i, r, h in zip(ids, refs, hyps, strict=True))
+            "".join(
+                json.dumps(dict(id=i["id"], language=i.get("language"), ref=i["text"], hyp=tokenizer.decode(h))) + "\n"
+                for i, h in zip(items, hyp_ids, strict=True)
+            )
         )
-    e, w, nll, toks = stats.tolist()
-    return dict(
-        wer=100 * e / w,
-        errors=int(e),
-        words=int(w),
-        nll_per_token=nll / toks,
-        samples=list(zip(refs, hyps, strict=True))[:3],
-    )
+    nll, toks = stats.tolist()
+    return r | dict(nll_per_token=nll / max(toks, 1))
 
 
 def save(path, **state):
@@ -135,23 +183,41 @@ def main():
         for i in load_manifest(cfg.data.root, s)
         if cfg.data.min_seconds <= i["seconds"] <= cfg.data.max_seconds
     ][: cfg.data.max_train_utts]
-    valid_items = [i for s in cfg.data.valid for i in load_manifest(cfg.data.root, s)][: cfg.data.max_valid_utts]
+    valid_names = [*cfg.data.valid, *([f"{cfg.data.valid_codeswitch}-cs"] if cfg.data.valid_codeswitch else [])]
+    valid_items = {s: load_valid(cfg, s) for s in valid_names}
     if ddp and main_rank:
         dist.barrier()
     tok = build_tokenizer(cfg, out, train_items, rank)
     # Packed after the tokenizer is trained, so the BPE model matches the unpacked runs.
     train_items = pack_consecutive(train_items, cfg.data.concat_prob, cfg.data.concat_max_seconds, t.seed)
-    train_set, valid_set = (SpeechDataset(cfg.data.root, i, tok) for i in (train_items, valid_items))
-    sampler = BucketBatchSampler([i["seconds"] for i in train_items], t.batch_seconds, t.seed, rank, world)
+    train_items = mix_languages(train_items, cfg.data.codeswitch_prob, cfg.data.codeswitch_max_seconds, t.seed)
+    train_set = SpeechDataset(cfg.data.root, train_items, tok)
+    valid_sets = {s: SpeechDataset(cfg.data.root, i, tok) for s, i in valid_items.items()}
+    sampler = BucketBatchSampler(
+        [i["seconds"] for i in train_items], t.batch_seconds, t.seed, rank, world, sorted_epochs=t.sorted_epochs
+    )
     kw: dict[str, Any] = dict(collate_fn=collate, num_workers=cfg.data.num_workers, pin_memory=True)
     loader = DataLoader(train_set, batch_sampler=sampler, prefetch_factor=4, **kw)
-    valid_loader = DataLoader(
-        valid_set,
-        batch_sampler=BucketBatchSampler(
-            [i["seconds"] for i in valid_items], t.batch_seconds, 0, rank, world, shuffle=False
-        ),
-        **kw,
-    )
+    valid_loaders = {
+        s: DataLoader(
+            ds,
+            batch_sampler=BucketBatchSampler(
+                [i["seconds"] for i in ds.items], t.batch_seconds, 0, rank, world, shuffle=False
+            ),
+            **kw,
+        )
+        for s, ds in valid_sets.items()
+    }
+    select = t.select_metric or f"{valid_names[0]}/wer"
+
+    def validate():
+        res: dict[str, Any] = {}
+        for s, dl in valid_loaders.items():
+            r = evaluate(model, dl, valid_sets[s], tok, amp, device)
+            if s == valid_names[0]:
+                res["samples"] = r["samples"]
+            res |= {f"{s}/{k}": v for k, v in r.items() if k != "samples"}
+        return dict(wer=res[select]) | res
 
     torch.manual_seed(t.seed)
     model = CTCModel(cfg, tok.vocab_size).to(device)
@@ -160,6 +226,14 @@ def main():
     amp = AMP[t.precision]
     start_epoch = start_batch = step = 0
     best = float("inf")
+    if t.init_from and not (out / "last.pt").exists():
+        # Parameters whose shape differs (the output layer, after a tokenizer change) keep their fresh init.
+        own = model.state_dict()
+        init = torch.load(t.init_from, map_location="cpu", weights_only=True)["model"]
+        fresh = sorted(k for k in own if k not in init or init[k].shape != own[k].shape)
+        model.load_state_dict({k: v for k, v in init.items() if k not in fresh}, strict=False)
+        if main_rank:
+            print("init_from", t.init_from, "fresh:", fresh, flush=True)
     if (out / "last.pt").exists():
         ck = torch.load(out / "last.pt", map_location="cpu", weights_only=True)
         model.load_state_dict(ck["model"])
@@ -227,9 +301,19 @@ def main():
             # DDP only needs to synchronise on the micro-batch that completes the step.
             with net.no_sync() if isinstance(net, DistributedDataParallel) and not last else contextlib.nullcontext():
                 with torch.autocast("cuda", dtype=amp, enabled=amp is not None):
-                    lp, n = net(b["wav"].to(device, non_blocking=True), b["wav_lengths"].to(device, non_blocking=True))
+                    lp, n, *mid = net(
+                        b["wav"].to(device, non_blocking=True),
+                        b["wav_lengths"].to(device, non_blocking=True),
+                        inter=True,
+                    )
                 loss = ctc_loss_sum(lp, n, b["targets"].to(device), b["target_lengths"].to(device))
-                scaler.scale(loss * 1e-3).backward()  # 1e-3 keeps sums in range; undone below
+                if mid:  # intermediate CTC; the logged loss stays the final layer's
+                    w = cfg.model.inter_ctc_weight
+                    inter_loss = ctc_loss_sum(mid[0], n, b["targets"].to(device), b["target_lengths"].to(device))
+                    train_loss = (1 - w) * loss + w * inter_loss
+                else:
+                    train_loss = loss
+                scaler.scale(train_loss * 1e-3).backward()  # 1e-3 keeps sums in range; undone below
             nt = b["target_lengths"].sum().item()
             toks_step += nt
             acc += torch.stack(
@@ -286,7 +370,7 @@ def main():
         if not stop:
             epoch += 1
         if stop or epoch % t.valid_every_epochs == 0 or epoch == t.epochs:
-            r = evaluate(model, valid_loader, valid_set, tok, amp, device)
+            r = validate()
             log("valid", epoch=epoch, **r)
             if r["wer"] < best:
                 best = r["wer"]
