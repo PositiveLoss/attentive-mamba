@@ -1,12 +1,13 @@
 """Greedy vs KenLM beam search (flashctc) for a yodas run, on FLEURS dev (tuning) and test.
 
-Usage: lm_eval.py RUN [--ckpt best.pt] [--onnx MODEL.onnx] [--lang uk] [--lm lm-wiki] [--alphas ...] [--betas ...]
-                   [--beam 64] [--workers 20] [--threads 4]
+Usage: lm_eval.py RUN [--ckpt best.pt] [--onnx MODEL.onnx] [--lang uk] [--lm lm-wiki|DIR] [--alphas ...] [--betas ...]
+                   [--beam 64] [--workers 20] [--threads 4] [--test fleurs-test test]
 
 Log-probs of the checkpoint are computed once on the GPU, or with --onnx by that model (experiments/export_onnx.py)
-on the CPU, one clip at a time; --lang keeps one language's clips. Alpha and beta are tuned on fleurs-dev by Ukrainian
-WER (the target), then fleurs-test is decoded with the chosen pair. Writes RUN/lm_<lm>[_<onnx name>].json and the
-hypotheses next to it.
+on the CPU, one clip at a time; --lang keeps one language's clips. --lm is a w2v-bert-v6 LM name or a directory with
+lm.bin and unigrams.txt (experiments/build_lm.py). Alpha and beta are tuned on fleurs-dev by the WER of --lang
+(Ukrainian without it), then the --test splits are decoded with the chosen pair. Writes
+RUN/lm_<lm>[_<lang>][_<onnx name>].json and the hypotheses next to it.
 """
 
 from __future__ import annotations
@@ -101,14 +102,14 @@ def main():
     ap.add_argument("--onnx", type=Path, default=None)
     ap.add_argument("--lang", default=None)
     ap.add_argument("--threads", type=int, default=4, help="ONNX Runtime threads")
+    ap.add_argument("--test", nargs="+", default=["fleurs-test"])
     a = ap.parse_args()
+    lm_dir = Path(a.lm) if Path(a.lm).is_dir() else W2V / a.lm
     run = Path(a.run)
     ck = torch.load(run / a.ckpt, map_location="cpu", weights_only=True)
     cfg = Config.from_dict(ck["config"])
     tok = build_tokenizer(cfg, run, None)
-    splits = {
-        s: [i for i in load_valid(cfg, s) if a.lang in (None, i["language"])] for s in ("fleurs-dev", "fleurs-test")
-    }
+    splits = {s: [i for i in load_valid(cfg, s) if a.lang in (None, i["language"])] for s in ("fleurs-dev", *a.test)}
     if a.onnx:
         data = {s: onnx_log_probs(a.onnx, a.threads, cfg, tok, items) for s, items in splits.items()}
     else:
@@ -119,14 +120,16 @@ def main():
         data = {s: log_probs(model, cfg, tok, items, amp) for s, items in splits.items()}
         del model
         torch.cuda.empty_cache()
-    name = f"lm_{a.lm}" + (f"_{a.onnx.name.removesuffix('.onnx').replace('.', '_')}" if a.onnx else "")
+    name = f"lm_{lm_dir.name}" + (f"_{a.lang}" if a.lang else "")
+    name += f"_{a.onnx.name.removesuffix('.onnx').replace('.', '_')}" if a.onnx else ""
 
-    res = dict(run=run.name, ckpt=a.ckpt, onnx=str(a.onnx), lm=a.lm, beam=a.beam, step=ck["step"], greedy={}, trials=[])
+    res = dict(run=run.name, ckpt=a.ckpt, onnx=str(a.onnx), lm=str(a.lm), lang=a.lang, beam=a.beam, step=ck["step"])
+    res |= dict(greedy={}, trials=[])
     for s, (items, _, greedy) in data.items():
         res["greedy"][s] = scored(items, [tok.decode(h) for h in greedy])
         print("greedy", s, res["greedy"][s], flush=True)
 
-    _dec = LmDecoder(W2V / "tokenizer.model", W2V / a.lm, alpha=a.alphas[0], beta=a.betas[0], beam=a.beam)
+    _dec = LmDecoder(W2V / "tokenizer.model", lm_dir, alpha=a.alphas[0], beta=a.betas[0], beam=a.beam)
     ctx = mp.get_context("fork")  # workers share the loaded KenLM and the log-probs
     items, _lps, _ = data["fleurs-dev"]
     with ctx.Pool(a.workers) as pool:
@@ -136,7 +139,7 @@ def main():
                 r = scored(items, beam_texts(pool, len(items), alpha, beta))
                 res["trials"].append(dict(alpha=alpha, beta=beta, seconds=round(time.time() - t0, 1)) | r)
                 print("dev", res["trials"][-1], flush=True)
-    best = min(res["trials"], key=lambda t: t["uk/wer"])
+    best = min(res["trials"], key=lambda t: t[f"{a.lang or 'uk'}/wer"])
     res["best"] = best
     alpha, beta = best["alpha"], best["beta"]
     for s, (items, lps, _) in data.items():
