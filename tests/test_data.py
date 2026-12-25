@@ -33,3 +33,62 @@ def test_packing_is_deterministic_and_off_by_default():
     src = items()
     assert pack_consecutive(src, 0.5, 60.0, seed=3) == pack_consecutive(src, 0.5, 60.0, seed=3)
     assert pack_consecutive(src, 0.0, 60.0, seed=3) is src
+
+
+def test_packing_by_recording_keeps_language_runs():
+    """Pieces follow recording_id in natural id order; each language run keeps its own tag segment."""
+    items = []
+    for rec in ("r1", "r2"):
+        for k in (10, 2, 1, 3, 11):  # out of order, and "10" < "2" as strings
+            lang = "ru" if k == 3 else "uk"
+            items.append(dict(id=f"{rec}_{k}", path=f"{rec}/{k}.flac", seconds=5.0, text=f"{rec}w{k}",
+                              language=lang, recording_id=rec))
+    out = pack_consecutive(items, 1.0, 1000.0, seed=0)
+    assert len(out) == 2 and all(o["paths"] == [f"{o['id'].split('_')[0]}/{k}.flac" for k in (1, 2, 3, 10, 11)]
+                                 for o in out)
+    o = out[0]
+    assert o["language"] == "mixed" and o["seconds"] == 25.0
+    assert o["segments"] == [dict(text="r1w1 r1w2", language="uk"), dict(text="r1w3", language="ru"),
+                             dict(text="r1w10 r1w11", language="uk")]
+    same = pack_consecutive([i for i in items if i["language"] == "uk"], 1.0, 1000.0, seed=0)
+    assert same[0]["language"] == "uk" and len(same[0]["segments"]) == 1
+
+
+def test_mixing_after_packing_keeps_paths_and_segments():
+    from attentive_mamba.data import mix_languages
+
+    items = [dict(id=f"{lang}{r}_{k}", path=f"{lang}{r}/{k}.flac", seconds=4.0, text=f"{lang}{r}w{k}",
+                  language=lang, recording_id=f"{lang}{r}")
+             for lang in ("uk", "ru", "en") for r in range(20) for k in range(3)]
+    packed = pack_consecutive(items, 0.5, 12.0, seed=0)
+    mixed = mix_languages(packed, 0.5, 30.0, seed=0)
+    flat = sorted(p for o in mixed for p in o.get("paths", [o.get("path")]))
+    assert flat == sorted(i["path"] for i in items)
+    for o in mixed:
+        if "segments" in o:
+            assert " ".join(s["text"] for s in o["segments"]) == o["text"]
+            assert all(a["language"] != b["language"] for a, b in zip(o["segments"], o["segments"][1:], strict=False))
+
+
+def test_specaugment_reference_length_masks():
+    """time_mask_ref_seconds: a long input gets masks per reference length, none wider than for a short one."""
+    import torch
+
+    from attentive_mamba.config import AudioConfig
+    from attentive_mamba.frontend import SpecAugment
+
+    cfg = AudioConfig(freq_masks=0, time_masks=1, time_ratio=0.05, time_mask_ref_seconds=30.0)
+    aug = SpecAugment(cfg).train()
+    torch.manual_seed(0)
+    t = 30000  # 300 s at 10 ms
+    x = torch.ones(4, t, 8)
+    masked = aug(x, torch.full((4,), t)) == 0
+    runs = []
+    for row in masked[:, :, 0]:
+        d = torch.diff(torch.cat([torch.tensor([0]), row.int(), torch.tensor([0])]))
+        runs += (torch.nonzero(d == -1)[:, 0] - torch.nonzero(d == 1)[:, 0]).tolist()
+    assert max(runs) <= 0.05 * 3000 + 1           # no mask longer than 5% of 30 s (default: up to 5% of 300 s)
+    assert 4 * 8 <= len(runs) <= 4 * 10             # one mask per 30 s (a few may overlap)
+    short = SpecAugment(AudioConfig(freq_masks=0, time_masks=10, time_ratio=0.05)).train()
+    torch.manual_seed(0)
+    assert (short(x, torch.full((4,), t)) == 0).any()  # the default path still runs

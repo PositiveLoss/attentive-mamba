@@ -38,20 +38,61 @@ def load_manifest(root: str, split: str) -> list[dict]:
     return [json.loads(x) for x in cache.read_text().splitlines()]
 
 
-def pack_consecutive(items: list[dict], prob: float, max_seconds: float, seed: int) -> list[dict]:
-    """Join consecutive utterances of one chapter into longer training pieces.
+def _natural_key(text: str) -> list:
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", text)]
 
-    Walking each chapter in id order, a piece starts with probability ``prob`` and then takes the following
-    utterances until it reaches a target drawn uniformly from [max_seconds / 4, max_seconds] (never exceeding
-    ``max_seconds``); otherwise the utterance stays alone. The total audio is unchanged, and the packing is fixed
-    for the whole run, so it depends only on ``seed``.
+
+def _parts(item: dict) -> tuple[list[str], list[dict]]:
+    """Audio paths and [{text, language}] segments of a clip or of an already joined piece."""
+    paths = item.get("paths", [item.get("path")])
+    segs = item.get("segments", [dict(text=item["text"], language=item.get("language"))])
+    return paths, segs
+
+
+def _join(piece: list[dict], id_sep: str | None) -> dict:
+    """One training item from several: paths in order, and one segment (language tag) per language run."""
+    paths: list[str] = []
+    segs: list[dict] = []
+    for p in piece:
+        pp, ss = _parts(p)
+        paths += pp
+        for seg in ss:
+            if segs and segs[-1]["language"] == seg["language"]:
+                segs[-1] = dict(text=f"{segs[-1]['text']} {seg['text']}", language=seg["language"])
+            else:
+                segs.append(dict(seg))
+    langs = {s["language"] for s in segs}
+    out = dict(
+        id=id_sep.join(p["id"] for p in piece) if id_sep else piece[0]["id"],
+        paths=paths,
+        seconds=sum(p["seconds"] for p in piece),
+        text=" ".join(s["text"] for s in segs),
+    )
+    if langs != {None}:
+        out["language"] = langs.pop() if len(langs) == 1 else "mixed"
+        out["segments"] = segs
+    return out
+
+
+def pack_consecutive(items: list[dict], prob: float, max_seconds: float, seed: int) -> list[dict]:
+    """Join consecutive utterances of one recording into longer training pieces.
+
+    Utterances are grouped by ``recording_id`` (else by the LibriSpeech chapter in their id) and walked in natural
+    id order; a piece starts with probability ``prob`` and then takes the following utterances until it reaches a
+    target drawn uniformly from [max_seconds / 4, max_seconds] (never exceeding ``max_seconds``); otherwise the
+    utterance stays alone. A piece keeps one segment per language run, so each run gets its language tag. The total
+    audio is unchanged, and the packing is fixed for the whole run, so it depends only on ``seed``.
     """
     if prob <= 0:
         return items
     rng = random.Random(seed)
     chapters: dict[str, list[dict]] = {}
-    for it in sorted(items, key=lambda i: i["id"]):
-        chapters.setdefault(it["id"].rsplit("-", 1)[0], []).append(it)
+    def order(i):  # LibriSpeech ids keep their plain order (and so the packing of earlier runs)
+        return (str(i["recording_id"]), _natural_key(i["id"])) if "recording_id" in i else ("", i["id"])
+
+    for it in sorted(items, key=order):
+        key = str(it["recording_id"]) if "recording_id" in it else it["id"].rsplit("-", 1)[0]
+        chapters.setdefault(key, []).append(it)
     out = []
     for group in chapters.values():
         i = 0
@@ -64,17 +105,7 @@ def pack_consecutive(items: list[dict], prob: float, max_seconds: float, seed: i
                     piece.append(group[i])
                     total += group[i]["seconds"]
                     i += 1
-            if len(piece) == 1:
-                out.append(piece[0])
-            else:
-                out.append(
-                    dict(
-                        id=piece[0]["id"],
-                        paths=[p["path"] for p in piece],
-                        seconds=sum(p["seconds"] for p in piece),
-                        text=" ".join(p["text"] for p in piece),
-                    )
-                )
+            out.append(piece[0] if len(piece) == 1 else _join(piece, None))
     return out
 
 
@@ -125,16 +156,7 @@ def mix_languages(items: list[dict], prob: float, max_seconds: float, seed: int)
         if len(piece) == 1:
             out.append(piece[0])
         else:
-            out.append(
-                dict(
-                    id="+".join(p["id"] for p in piece),
-                    paths=[p["path"] for p in piece],
-                    seconds=sum(p["seconds"] for p in piece),
-                    text=" ".join(p["text"] for p in piece),
-                    language="mixed",
-                    segments=[dict(text=p["text"], language=p["language"]) for p in piece],
-                )
-            )
+            out.append(dict(_join(piece, "+"), language="mixed"))
     return out
 
 

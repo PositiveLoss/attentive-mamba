@@ -54,6 +54,10 @@ class AudioConfig:
     freq_width: int = 27
     time_masks: int = 10
     time_ratio: float = 0.05
+    # Not in the paper: with a value, inputs longer than this many seconds get time_masks per that much audio,
+    # each at most time_ratio of it wide, so a 5-minute piece is masked like ten 30-second clips (not with ten
+    # masks of up to 15 s). None keeps the masks proportional to the whole input.
+    time_mask_ref_seconds: float | None = None
 
 
 @dc.dataclass

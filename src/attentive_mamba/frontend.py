@@ -60,10 +60,21 @@ class SpecAugment(nn.Module):
             w = u[0, :, i] * min(c.freq_width, f)
             s = u[1, :, i] * (f - w)
             mask |= ((pos_f >= s) & (pos_f < s + w))[:, None, :]
-        for i in range(c.time_masks):
-            w = u[2, :, i] * c.time_ratio * lengths[:, None]
-            s = u[3, :, i] * (lengths[:, None] - w)
-            mask |= ((pos_t >= s) & (pos_t < s + w))[:, :, None]
+        if c.time_mask_ref_seconds is None:
+            for i in range(c.time_masks):
+                w = u[2, :, i] * c.time_ratio * lengths[:, None]
+                s = u[3, :, i] * (lengths[:, None] - w)
+                mask |= ((pos_t >= s) & (pos_t < s + w))[:, :, None]
+        else:  # time_masks per time_mask_ref_seconds of input, each sized as for an input of that length
+            ref = c.time_mask_ref_seconds * 1000 / c.hop_ms
+            n = c.time_masks * torch.ceil(lengths / ref).clamp(min=1)  # (B,) masks for each input
+            span = lengths.clamp(max=ref)[:, None]
+            ut = torch.rand(2, b, int(n.max()), 1, device=x.device)
+            for i in range(int(n.max())):
+                w = ut[0, :, i] * c.time_ratio * span
+                s = ut[1, :, i] * (lengths[:, None] - w)
+                on = (i < n)[:, None]
+                mask |= ((pos_t >= s) & (pos_t < s + w) & on)[:, :, None]
         return x.masked_fill(mask, 0)
 
 
