@@ -1,0 +1,44 @@
+# configs/yodas_xl_conmamba_small_radiofree.yaml (37M Attentive ConMamba on yodas_xl + radiofree-asr, 10 epochs),
+# continued with more data (experiments/prepare_extra.py): VoxPopuli en (facebook/voxpopuli), Russian LibriSpeech
+# (istupakov/russian_librispeech), Common Voice 22 ru, uk (speech-uk/cv22-opus) and en (a random 700 h), and
+# Parakeet-labelled Ukrainian broadcasts: Voice of America (speech-uk/voa-opus) and speech-uk/broadcast-opus.
+# Weights from small_rf/last.pt, fresh optimizer, the same re-warmup to half the original peak LR.
+model:
+  architecture: conformer
+  conformer_mixer: attentive_mamba
+  d_model: 448
+  n_layers: 6
+  ffn_mult: 4
+  conv_kernel: 31
+  conv_norm: layernorm
+  d_state: 64
+  expand: 2
+  attention_window: 4
+  norm: layernorm
+  dropout: 0.1
+audio:
+  feature_type: log_mel
+  n_mels: 80
+  subsampling: conv2d_4x
+data:
+  root: /home/yehor/data/yodas-xl
+  train: [train, train-radiofree, train-voxpopuli, train-ruls, train-cv-ru, train-cv-uk, train-voa, train-broadcast, train-cv-en]
+  valid: [fleurs-dev, dev]
+  valid_codeswitch: dev
+  tokenizer: pretrained
+  tokenizer_model: /data/tokenizers/w2v-bert-v6/tokenizer.model
+  languages: [uk, ru, en]
+  min_seconds: 0.5
+  max_seconds: 30.0
+  codeswitch_prob: 0.1
+  codeswitch_max_seconds: 30.0
+  num_workers: 8
+train:
+  epochs: 8
+  batch_seconds: 600
+  lr: 5.0e-4
+  warmup_steps: 1000
+  init_from: runs/yodas_xl_conmamba/small_rf/last.pt
+  valid_every_epochs: 1
+  save_every: 1000
+  select_metric: fleurs-dev/uk/wer

@@ -1,0 +1,42 @@
+# The 37M Attentive ConMamba trained on yodas_xl (configs/yodas_xl_conmamba_small_tags.yaml, 20 epochs), continued on
+# yodas_xl plus Yehor/radiofree-asr: RFE/RL broadcast speech with Parakeet TDT 0.6B v3 pseudo-labels (experiments/
+# prepare_radiofree.py). Weights from small/last.pt, fresh optimizer, a short re-warmup to half the original peak LR.
+model:
+  architecture: conformer
+  conformer_mixer: attentive_mamba
+  d_model: 448
+  n_layers: 6
+  ffn_mult: 4
+  conv_kernel: 31
+  conv_norm: layernorm
+  d_state: 64
+  expand: 2
+  attention_window: 4
+  norm: layernorm
+  dropout: 0.1
+audio:
+  feature_type: log_mel
+  n_mels: 80
+  subsampling: conv2d_4x
+data:
+  root: /home/yehor/data/yodas-xl
+  train: [train, train-radiofree]
+  valid: [fleurs-dev, dev]
+  valid_codeswitch: dev
+  tokenizer: pretrained
+  tokenizer_model: /data/tokenizers/w2v-bert-v6/tokenizer.model
+  languages: [uk, ru, en]
+  min_seconds: 0.5
+  max_seconds: 30.0
+  codeswitch_prob: 0.1
+  codeswitch_max_seconds: 30.0
+  num_workers: 8
+train:
+  epochs: 10
+  batch_seconds: 600
+  lr: 5.0e-4
+  warmup_steps: 1000
+  init_from: runs/yodas_xl_conmamba/small/last.pt
+  valid_every_epochs: 1
+  save_every: 1000
+  select_metric: fleurs-dev/uk/wer
