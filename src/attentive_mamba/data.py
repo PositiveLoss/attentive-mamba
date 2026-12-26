@@ -87,6 +87,7 @@ def pack_consecutive(items: list[dict], prob: float, max_seconds: float, seed: i
         return items
     rng = random.Random(seed)
     chapters: dict[str, list[dict]] = {}
+
     def order(i):  # LibriSpeech ids keep their plain order (and so the packing of earlier runs)
         return (str(i["recording_id"]), _natural_key(i["id"])) if "recording_id" in i else ("", i["id"])
 
@@ -109,17 +110,23 @@ def pack_consecutive(items: list[dict], prob: float, max_seconds: float, seed: i
     return out
 
 
-def mix_languages(items: list[dict], prob: float, max_seconds: float, seed: int) -> list[dict]:
+def mix_languages(
+    items: list[dict], prob: float, max_seconds: float, seed: int, gap_max: float = 0.0, gap_noise: float = 0.003
+) -> list[dict]:
     """Synthetic code-switching: join clips of different languages into one training piece.
 
     In a seeded random order, an unused clip starts a mixed piece with probability ``prob``; the piece then takes
     one or two further unused clips, each in a language other than the one before it, while it stays within
     ``max_seconds``. Every clip is used exactly once, so the total audio is unchanged. A mixed piece keeps its
     parts in ``segments`` ([{text, language}]) so each part gets its own language tag.
+
+    With ``gap_max`` > 0 a pause of uniform(0, gap_max) seconds of weak noise (standard deviation uniform(0,
+    gap_noise)) goes between the languages of a mixed piece, as ``gaps``: [[seconds, std]] before each path. The
+    pauses come from a second generator, so the pieces themselves are those of ``gap_max=0``.
     """
     if prob <= 0:
         return items
-    rng = random.Random(seed)
+    rng, gap_rng = random.Random(seed), random.Random(seed + 1)
     order = list(range(len(items)))
     rng.shuffle(order)
     by_lang: dict[str, list[int]] = {}
@@ -157,6 +164,14 @@ def mix_languages(items: list[dict], prob: float, max_seconds: float, seed: int)
             out.append(piece[0])
         else:
             out.append(dict(_join(piece, "+"), language="mixed"))
+            if gap_max > 0:
+                gaps = []
+                for k, p in enumerate(piece):
+                    n = len(_parts(p)[0])
+                    first = [round(gap_rng.uniform(0, gap_max), 3), round(gap_rng.uniform(0, gap_noise), 5)]
+                    gaps += ([first] if k else [[0.0, 0.0]]) + [[0.0, 0.0]] * (n - 1)
+                out[-1]["gaps"] = gaps
+                out[-1]["seconds"] += sum(g for g, _ in gaps)
     return out
 
 
@@ -269,6 +284,14 @@ class SpeechDataset(Dataset):
     def __getitem__(self, i):
         it = self.items[i]
         parts = [sf.read(str(self.root / p), dtype="float32")[0] for p in it.get("paths", [it.get("path")])]
+        if "gaps" in it:  # pauses of weak noise between the languages of a mixed piece (mix_languages)
+            rng = np.random.default_rng(i)
+            joined = []
+            for (sec, std), part in zip(it["gaps"], parts, strict=True):
+                if sec > 0:
+                    joined.append((rng.standard_normal(int(sec * 16000)) * std).astype(np.float32))
+                joined.append(part)
+            parts = joined
         return i, torch.from_numpy(np.concatenate(parts)), torch.tensor(self.tokens[i])
 
 

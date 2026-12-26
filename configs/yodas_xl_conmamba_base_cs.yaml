@@ -1,0 +1,50 @@
+# The base_clean model (configs/yodas_xl_conmamba_base_clean.yaml, its best.pt) fine-tuned for language switches:
+# 30% of the items are synthetic code-switched pieces (10% before), with a pause of up to 2 s of weak noise between
+# their languages, as in real speech, where the model often missed the tag of a language that starts after a pause.
+# Same audited data and long pieces; 1 epoch at half the LR of base_clean. dev-cs-pause (dev clips spliced into
+# mixed pieces with pauses) is scored too.
+model:
+  architecture: conformer
+  conformer_mixer: attentive_mamba
+  d_model: 768
+  n_layers: 6
+  ffn_mult: 4
+  conv_kernel: 31
+  conv_norm: layernorm
+  d_state: 64
+  expand: 2
+  attention_window: 4
+  norm: layernorm
+  dropout: 0.1
+audio:
+  feature_type: log_mel
+  n_mels: 80
+  subsampling: conv2d_4x
+  time_mask_ref_seconds: 30.0
+data:
+  root: /home/yehor/data/yodas-xl
+  train: [clean/train, clean/train-radiofree, clean/train-voxpopuli, clean/train-ruls, clean/train-cv-ru,
+    clean/train-cv-uk, clean/train-voa, clean/train-broadcast, clean/train-cv-en]
+  valid: [fleurs-dev, dev]
+  valid_codeswitch: dev
+  valid_codeswitch_pause: true
+  tokenizer: pretrained
+  tokenizer_model: /data/tokenizers/w2v-bert-v6/tokenizer.model
+  languages: [uk, ru, en]
+  min_seconds: 0.5
+  max_seconds: 30.0
+  codeswitch_prob: 0.3
+  codeswitch_gap_max: 2.0
+  codeswitch_max_seconds: 30.0
+  concat_prob: 0.05
+  concat_max_seconds: 300.0
+  num_workers: 8
+train:
+  epochs: 1
+  batch_seconds: 600
+  lr: 5.0e-5
+  warmup_steps: 300
+  valid_every_epochs: 1
+  save_every: 1000
+  select_metric: fleurs-dev/uk/wer
+  init_from: runs/yodas_xl_conmamba/base_clean/best.pt

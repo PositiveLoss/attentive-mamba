@@ -79,7 +79,9 @@ class DataConfig:
     # Not in the paper: synthetic code-switching, clips of different languages joined (see data.mix_languages).
     codeswitch_prob: float = 0.0
     codeswitch_max_seconds: float = 30.0
+    codeswitch_gap_max: float = 0.0  # seconds of weak noise between the languages of a mixed piece, up to
     valid_codeswitch: str | None = None  # a valid split to also score as fully mixed pieces ("<split>-cs")
+    valid_codeswitch_pause: bool = False  # and as such pieces with pauses between the languages ("<split>-cs-pause")
     num_workers: int = 6
 
 

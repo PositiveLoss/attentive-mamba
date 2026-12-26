@@ -41,15 +41,27 @@ def test_packing_by_recording_keeps_language_runs():
     for rec in ("r1", "r2"):
         for k in (10, 2, 1, 3, 11):  # out of order, and "10" < "2" as strings
             lang = "ru" if k == 3 else "uk"
-            items.append(dict(id=f"{rec}_{k}", path=f"{rec}/{k}.flac", seconds=5.0, text=f"{rec}w{k}",
-                              language=lang, recording_id=rec))
+            items.append(
+                dict(
+                    id=f"{rec}_{k}",
+                    path=f"{rec}/{k}.flac",
+                    seconds=5.0,
+                    text=f"{rec}w{k}",
+                    language=lang,
+                    recording_id=rec,
+                )
+            )
     out = pack_consecutive(items, 1.0, 1000.0, seed=0)
-    assert len(out) == 2 and all(o["paths"] == [f"{o['id'].split('_')[0]}/{k}.flac" for k in (1, 2, 3, 10, 11)]
-                                 for o in out)
+    assert len(out) == 2 and all(
+        o["paths"] == [f"{o['id'].split('_')[0]}/{k}.flac" for k in (1, 2, 3, 10, 11)] for o in out
+    )
     o = out[0]
     assert o["language"] == "mixed" and o["seconds"] == 25.0
-    assert o["segments"] == [dict(text="r1w1 r1w2", language="uk"), dict(text="r1w3", language="ru"),
-                             dict(text="r1w10 r1w11", language="uk")]
+    assert o["segments"] == [
+        dict(text="r1w1 r1w2", language="uk"),
+        dict(text="r1w3", language="ru"),
+        dict(text="r1w10 r1w11", language="uk"),
+    ]
     same = pack_consecutive([i for i in items if i["language"] == "uk"], 1.0, 1000.0, seed=0)
     assert same[0]["language"] == "uk" and len(same[0]["segments"]) == 1
 
@@ -57,9 +69,19 @@ def test_packing_by_recording_keeps_language_runs():
 def test_mixing_after_packing_keeps_paths_and_segments():
     from attentive_mamba.data import mix_languages
 
-    items = [dict(id=f"{lang}{r}_{k}", path=f"{lang}{r}/{k}.flac", seconds=4.0, text=f"{lang}{r}w{k}",
-                  language=lang, recording_id=f"{lang}{r}")
-             for lang in ("uk", "ru", "en") for r in range(20) for k in range(3)]
+    items = [
+        dict(
+            id=f"{lang}{r}_{k}",
+            path=f"{lang}{r}/{k}.flac",
+            seconds=4.0,
+            text=f"{lang}{r}w{k}",
+            language=lang,
+            recording_id=f"{lang}{r}",
+        )
+        for lang in ("uk", "ru", "en")
+        for r in range(20)
+        for k in range(3)
+    ]
     packed = pack_consecutive(items, 0.5, 12.0, seed=0)
     mixed = mix_languages(packed, 0.5, 30.0, seed=0)
     flat = sorted(p for o in mixed for p in o.get("paths", [o.get("path")]))
@@ -87,8 +109,38 @@ def test_specaugment_reference_length_masks():
     for row in masked[:, :, 0]:
         d = torch.diff(torch.cat([torch.tensor([0]), row.int(), torch.tensor([0])]))
         runs += (torch.nonzero(d == -1)[:, 0] - torch.nonzero(d == 1)[:, 0]).tolist()
-    assert max(runs) <= 0.05 * 3000 + 1           # no mask longer than 5% of 30 s (default: up to 5% of 300 s)
-    assert 4 * 8 <= len(runs) <= 4 * 10             # one mask per 30 s (a few may overlap)
+    assert max(runs) <= 0.05 * 3000 + 1  # no mask longer than 5% of 30 s (default: up to 5% of 300 s)
+    assert 4 * 8 <= len(runs) <= 4 * 10  # one mask per 30 s (a few may overlap)
     short = SpecAugment(AudioConfig(freq_masks=0, time_masks=10, time_ratio=0.05)).train()
     torch.manual_seed(0)
     assert (short(x, torch.full((4,), t)) == 0).any()  # the default path still runs
+
+
+def test_mixing_with_pauses_keeps_pieces_and_adds_gaps(tmp_path):
+    import numpy as np
+    import soundfile as sf
+
+    from attentive_mamba.data import SpeechDataset, mix_languages
+
+    items = []
+    for lang in ("uk", "ru", "en"):
+        for k in range(10):
+            path = f"{lang}{k}.flac"
+            sf.write(tmp_path / path, np.full(16000, 0.5, np.float32), 16000)
+            items.append(dict(id=f"{lang}{k}", path=path, seconds=1.0, text=f"{lang}w{k}", language=lang))
+    plain = mix_languages(items, 1.0, 30.0, seed=0)
+    paused = mix_languages(items, 1.0, 30.0, seed=0, gap_max=2.0)
+    assert [p.get("paths", [p.get("path")]) for p in plain] == [p.get("paths", [p.get("path")]) for p in paused]
+    mixed = [p for p in paused if p["language"] == "mixed"]
+    assert mixed and all(len(p["gaps"]) == len(p["paths"]) and p["gaps"][0] == [0.0, 0.0] for p in mixed)
+    assert all(p["seconds"] == len(p["paths"]) + sum(g for g, _ in p["gaps"]) for p in mixed)
+
+    class Tok:
+        def encode(self, text, language=None):
+            return [1]
+
+    ds = SpeechDataset(tmp_path, mixed, Tok())
+    for i, p in enumerate(mixed):
+        _, wav, _ = ds[i]
+        assert len(wav) == sum(16000 + int(g * 16000) for g, _ in p["gaps"])
+        assert float(wav[:16000].min()) == 0.5  # the first clip comes first, untouched

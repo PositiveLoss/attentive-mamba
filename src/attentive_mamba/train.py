@@ -71,7 +71,11 @@ def lr_at(step, total, t):
 
 
 def load_valid(cfg: Config, name: str) -> list[dict]:
-    """A valid split; "<split>-cs" is <split> with every clip in a fixed mixed-language piece (up to 60 s)."""
+    """A valid split; "<split>-cs" is <split> with every clip in a fixed mixed-language piece (up to 60 s);
+    "<split>-cs-pause": the same pieces with a pause of up to 2 s of weak noise between their languages."""
+    if name.endswith("-cs-pause"):
+        items = mix_languages(load_manifest(cfg.data.root, name[:-9]), 1.0, 60.0, seed=0, gap_max=2.0)
+        return items[: cfg.data.max_valid_utts]
     if name.endswith("-cs"):
         return mix_languages(load_manifest(cfg.data.root, name[:-3]), 1.0, 60.0, seed=0)[: cfg.data.max_valid_utts]
     return load_manifest(cfg.data.root, name)[: cfg.data.max_valid_utts]
@@ -184,13 +188,17 @@ def main():
         if cfg.data.min_seconds <= i["seconds"] <= cfg.data.max_seconds
     ][: cfg.data.max_train_utts]
     valid_names = [*cfg.data.valid, *([f"{cfg.data.valid_codeswitch}-cs"] if cfg.data.valid_codeswitch else [])]
+    if cfg.data.valid_codeswitch and cfg.data.valid_codeswitch_pause:
+        valid_names.append(f"{cfg.data.valid_codeswitch}-cs-pause")
     valid_items = {s: load_valid(cfg, s) for s in valid_names}
     if ddp and main_rank:
         dist.barrier()
     tok = build_tokenizer(cfg, out, train_items, rank)
     # Packed after the tokenizer is trained, so the BPE model matches the unpacked runs.
     train_items = pack_consecutive(train_items, cfg.data.concat_prob, cfg.data.concat_max_seconds, t.seed)
-    train_items = mix_languages(train_items, cfg.data.codeswitch_prob, cfg.data.codeswitch_max_seconds, t.seed)
+    train_items = mix_languages(
+        train_items, cfg.data.codeswitch_prob, cfg.data.codeswitch_max_seconds, t.seed, cfg.data.codeswitch_gap_max
+    )
     train_set = SpeechDataset(cfg.data.root, train_items, tok)
     valid_sets = {s: SpeechDataset(cfg.data.root, i, tok) for s, i in valid_items.items()}
     sampler = BucketBatchSampler(
