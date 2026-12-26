@@ -46,7 +46,9 @@ def build_tokenizer(cfg: Config, out: Path, train_items, rank=0):
         return CharTokenizer()
     if cfg.data.tokenizer == "pretrained":
         assert cfg.data.tokenizer_model, "data.tokenizer_model is required"
-        return PretrainedSPTokenizer(cfg.data.tokenizer_model, cfg.data.languages, cfg.data.extra_chars)
+        return PretrainedSPTokenizer(
+            cfg.data.tokenizer_model, cfg.data.languages, cfg.data.extra_chars, cfg.data.fold_yo
+        )
     path = out / "bpe.model"
     if rank == 0 and not path.exists():
         BPETokenizer.train((i["text"] for i in train_items), cfg.data.vocab_size, path)

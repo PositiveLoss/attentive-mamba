@@ -239,10 +239,12 @@ class PretrainedSPTokenizer:
     With ``languages``, one tag per language is appended after the vocabulary and each transcript (each segment
     of a mixed piece) starts with its language's tag; ``segments`` recovers them from a decoded sequence.
     With ``extra_chars``, characters the SentencePiece model lacks (it encodes them as ``<unk>``; w2v-bert-v6's
-    has no ё) get one output each, after the tags.
+    has no ё) get one output each, after the tags. ``fold_yo`` writes yo (ё, Ё) in the transcripts as ye
+    instead (as w2v-bert-v6 did), so it never becomes ``<unk>``.
     """
 
-    def __init__(self, model: str, languages=(), extra_chars=()):
+    def __init__(self, model: str, languages=(), extra_chars=(), fold_yo: bool = False):
+        self.fold_yo = fold_yo
         self.sp = spm.SentencePieceProcessor(model_file=model)
         if self.sp.pad_id() != 0:
             raise ValueError("expects <pad> at id 0, used as the CTC blank")
@@ -256,6 +258,8 @@ class PretrainedSPTokenizer:
 
     def encode(self, text, language=None):
         text = clean_target(text)
+        if self.fold_yo:
+            text = text.replace("\u0451", "\u0435").replace("\u0401", "\u0415")  # yo -> ye (Cyrillic)
         if not self.extra_id:
             ids = self.sp.encode(text)
         else:

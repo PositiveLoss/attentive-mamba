@@ -161,3 +161,13 @@ def test_extra_chars_get_their_own_outputs():
     assert tok.encode("дом", "ru") == plain.encode("дом", "ru")
     assert tok.decode(tok.encode("Всё пришёл, Ёлка", "ru")) == "Всё пришёл, Ёлка"
     assert tok.segments(tok.encode("ещё", "ru")) == [("ru", "ещё")]
+
+
+def test_fold_yo_writes_ye():
+    from attentive_mamba.data import PretrainedSPTokenizer
+
+    model = "/data/tokenizers/w2v-bert-v6/tokenizer.model"
+    tok = PretrainedSPTokenizer(model, ["uk", "ru", "en"], fold_yo=True)
+    plain = PretrainedSPTokenizer(model, ["uk", "ru", "en"])
+    assert tok.encode("Всё пришёл, Ёлка", "ru") == plain.encode("Все пришел, Елка", "ru")  # noqa: RUF001
+    assert 1 not in tok.encode("Всё пришёл, Ёлка", "ru") and tok.vocab_size == plain.vocab_size

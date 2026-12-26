@@ -1,8 +1,7 @@
 # The base_cs model (configs/yodas_xl_conmamba_base_cs.yaml, its best.pt; experiments/run_yo.sh falls back to
-# base_clean if base_cs is worse on FLEURS test) with outputs for ё and Ё: the w2v-bert-v6 tokenizer has no piece
-# for them, so the training text had <unk> there and the model wrote "приш ⁇ л". Two outputs are added after the
-# language tags (ids 1804, 1805), initialised from <unk>, and the model is fine-tuned on the same data and settings
-# as base_cs, 1 epoch.
+# base_clean if base_cs is worse on FLEURS test) fine-tuned with ё and Ё written as е and Е in the transcripts, as
+# w2v-bert-v6 did: its tokenizer has no piece for ё, so the training text had <unk> there and the model wrote
+# "приш ⁇ л". Same data and settings as base_cs, 1 epoch.
 model:
   architecture: conformer
   conformer_mixer: attentive_mamba
@@ -31,7 +30,7 @@ data:
   tokenizer: pretrained
   tokenizer_model: /data/tokenizers/w2v-bert-v6/tokenizer.model
   languages: [uk, ru, en]
-  extra_chars: [ё, Ё]
+  fold_yo: true
   min_seconds: 0.5
   max_seconds: 30.0
   codeswitch_prob: 0.3

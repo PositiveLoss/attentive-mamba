@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The ё/Ё outputs fine-tune (configs/yodas_xl_conmamba_base_yo.yaml), both GPUs, then the usual evaluation. Starts
+# The ё -> е fine-tune (configs/yodas_xl_conmamba_base_yo.yaml), both GPUs, then the usual evaluation. Starts
 # from base_cs/best.pt, or from base_clean/best.pt if base_cs is worse on FLEURS test (all languages, greedy).
 set -uo pipefail
 cd "$(dirname "$0")/.."

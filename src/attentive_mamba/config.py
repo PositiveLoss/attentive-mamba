@@ -69,6 +69,7 @@ class DataConfig:
     tokenizer_model: str | None = None
     languages: list[str] = dc.field(default_factory=list)  # pretrained only: one tag token per language
     extra_chars: list[str] = dc.field(default_factory=list)  # pretrained only: outputs for characters it lacks (ё)
+    fold_yo: bool = False  # pretrained only: yo (ё) -> ye in the transcripts (w2v-bert-v6's tokenizer has no ё)
     vocab_size: int = 256
     min_seconds: float = 1.0
     max_seconds: float = 17.0
