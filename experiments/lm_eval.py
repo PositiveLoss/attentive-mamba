@@ -103,6 +103,7 @@ def main():
     ap.add_argument("--lang", default=None)
     ap.add_argument("--threads", type=int, default=4, help="ONNX Runtime threads")
     ap.add_argument("--test", nargs="+", default=["fleurs-test"])
+    ap.add_argument("--unk-as", default=None, help="emit <unk> as this text (ё) instead of never")
     a = ap.parse_args()
     lm_dir = Path(a.lm) if Path(a.lm).is_dir() else W2V / a.lm
     run = Path(a.run)
@@ -120,7 +121,7 @@ def main():
         data = {s: log_probs(model, cfg, tok, items, amp) for s, items in splits.items()}
         del model
         torch.cuda.empty_cache()
-    name = f"lm_{lm_dir.name}" + (f"_{a.lang}" if a.lang else "")
+    name = f"lm_{lm_dir.name}" + (f"_{a.lang}" if a.lang else "") + ("_unk" if a.unk_as else "")
     name += f"_{a.onnx.name.removesuffix('.onnx').replace('.', '_')}" if a.onnx else ""
 
     res = dict(run=run.name, ckpt=a.ckpt, onnx=str(a.onnx), lm=str(a.lm), lang=a.lang, beam=a.beam, step=ck["step"])
@@ -129,7 +130,16 @@ def main():
         res["greedy"][s] = scored(items, [tok.decode(h) for h in greedy])
         print("greedy", s, res["greedy"][s], flush=True)
 
-    _dec = LmDecoder(W2V / "tokenizer.model", lm_dir, alpha=a.alphas[0], beta=a.betas[0], beam=a.beam)
+    _dec = LmDecoder(
+        W2V / "tokenizer.model",
+        lm_dir,
+        alpha=a.alphas[0],
+        beta=a.betas[0],
+        beam=a.beam,
+        unk_as=a.unk_as,
+        n_tags=len(cfg.data.languages),
+        extra_chars=cfg.data.extra_chars,
+    )
     ctx = mp.get_context("fork")  # workers share the loaded KenLM and the log-probs
     items, _lps, _ = data["fleurs-dev"]
     with ctx.Pool(a.workers) as pool:

@@ -144,3 +144,20 @@ def test_mixing_with_pauses_keeps_pieces_and_adds_gaps(tmp_path):
         _, wav, _ = ds[i]
         assert len(wav) == sum(16000 + int(g * 16000) for g, _ in p["gaps"])
         assert float(wav[:16000].min()) == 0.5  # the first clip comes first, untouched
+
+
+def test_extra_chars_get_their_own_outputs():
+    from attentive_mamba.data import PretrainedSPTokenizer
+
+    model = "/data/tokenizers/w2v-bert-v6/tokenizer.model"
+    plain = PretrainedSPTokenizer(model, ["uk", "ru", "en"])
+    tok = PretrainedSPTokenizer(model, ["uk", "ru", "en"], ["ё", "Ё"])
+    assert tok.vocab_size == plain.vocab_size + 2 and tok.tag_id == plain.tag_id
+    yo, big = tok.extra_id["ё"], tok.extra_id["Ё"]
+    text = "Всё пришёл, Ёлка (дом)"
+    ids = tok.encode(text, "ru")
+    assert ids.count(yo) == 2 and ids.count(big) == 1 and plain.encode(text, "ru").count(1) == 5
+    assert ids.count(1) == 2  # the brackets stay <unk>
+    assert tok.encode("дом", "ru") == plain.encode("дом", "ru")
+    assert tok.decode(tok.encode("Всё пришёл, Ёлка", "ru")) == "Всё пришёл, Ёлка"
+    assert tok.segments(tok.encode("ещё", "ru")) == [("ru", "ещё")]

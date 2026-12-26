@@ -73,11 +73,21 @@ class LmDecoder:
         beam: int = 64,
         unk_offset: float = -10.0,
         max_unigrams: int = 500_000,
+        unk_as: str | None = None,
+        n_tags: int = 3,
+        extra_chars: tuple[str, ...] | list[str] = (),
     ):
+        """unk_as: emit <unk> as this text (the w2v-bert-v6 tokenizer has no piece for ё, and a model trained
+        without extra_chars learned <unk> for it); None: <unk> is never emitted. extra_chars: the model's outputs
+        after its n_tags language tags (data.extra_chars, e.g. ё and Ё), emitted as these characters."""
         sp = spm.SentencePieceProcessor(model_file=str(tokenizer))
         labels = [sp.id_to_piece(i) for i in range(sp.get_piece_size())]  # id 0 (<pad>) = the CTC blank
         self.vocab_size = len(labels)
-        self.masked = [i for i in range(1, len(labels)) if sp.is_unknown(i) or sp.is_control(i)]
+        self.masked = [i for i in range(1, len(labels)) if (sp.is_unknown(i) and unk_as is None) or sp.is_control(i)]
+        if unk_as is not None:
+            labels[sp.unk_id()] = unk_as
+        self.n_tags, self.extra = n_tags, list(extra_chars)
+        labels += self.extra
         dirs = [Path(d) for d in (lm_dir if isinstance(lm_dir, (list, tuple)) else [lm_dir])]
         alphas = list(alpha) if isinstance(alpha, (list, tuple)) else [alpha] * len(dirs)
         if len(alphas) != len(dirs):
@@ -101,12 +111,20 @@ class LmDecoder:
         self.beam = beam
 
     def log_probs(self, log_probs: np.ndarray) -> np.ndarray:
-        """(frames, V) log-probs -> (frames, SentencePiece vocabulary): language tags (ids >= the vocabulary size)
-        are folded into the blank, and <unk> and the control tokens are never emitted."""
+        """(frames, V) log-probs -> (frames, SentencePiece vocabulary + extra_chars): language tags (the ids after
+        the vocabulary, before the extra characters) are folded into the blank, and <unk> and the control tokens
+        are never emitted."""
         x = log_probs.astype(np.float32)
         n = self.vocab_size
-        if x.shape[1] > n:
-            x = np.concatenate([np.logaddexp.reduce(np.concatenate([x[:, :1], x[:, n:]], 1), 1)[:, None], x[:, 1:n]], 1)
+        if self.extra:
+            tags, extra = x[:, n : n + self.n_tags], x[:, n + self.n_tags : n + self.n_tags + len(self.extra)]
+        else:
+            tags, extra = x[:, n:], x[:, :0]
+        if tags.shape[1]:
+            x = np.concatenate([np.logaddexp.reduce(np.concatenate([x[:, :1], tags], 1), 1)[:, None], x[:, 1:n]], 1)
+        else:
+            x = x[:, :n]
+        x = np.concatenate([x, extra], 1)
         x[:, self.masked] = -1e4
         return x
 

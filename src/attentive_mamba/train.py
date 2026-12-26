@@ -46,7 +46,7 @@ def build_tokenizer(cfg: Config, out: Path, train_items, rank=0):
         return CharTokenizer()
     if cfg.data.tokenizer == "pretrained":
         assert cfg.data.tokenizer_model, "data.tokenizer_model is required"
-        return PretrainedSPTokenizer(cfg.data.tokenizer_model, cfg.data.languages)
+        return PretrainedSPTokenizer(cfg.data.tokenizer_model, cfg.data.languages, cfg.data.extra_chars)
     path = out / "bpe.model"
     if rank == 0 and not path.exists():
         BPETokenizer.train((i["text"] for i in train_items), cfg.data.vocab_size, path)
@@ -238,6 +238,15 @@ def main():
         # Parameters whose shape differs (the output layer, after a tokenizer change) keep their fresh init.
         own = model.state_dict()
         init = torch.load(t.init_from, map_location="cpu", weights_only=True)["model"]
+        for k in ("head.weight", "head.bias"):  # outputs added after the old ones (extra_chars): start as <unk>
+            if k in init and init[k].shape[0] < own[k].shape[0] and init[k].shape[1:] == own[k].shape[1:]:
+                m = init[k].shape[0]
+                grown = torch.cat(
+                    [init[k], init[k][t.init_new_outputs_from].expand(own[k].shape[0] - m, *init[k].shape[1:])]
+                )
+                init[k] = grown
+                if main_rank:
+                    print(f"init_from: {k} grown {m} -> {own[k].shape[0]} from output {t.init_new_outputs_from}")
         fresh = sorted(k for k in own if k not in init or init[k].shape != own[k].shape)
         model.load_state_dict({k: v for k, v in init.items() if k not in fresh}, strict=False)
         if main_rank:

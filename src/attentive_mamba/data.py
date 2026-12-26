@@ -238,9 +238,11 @@ class PretrainedSPTokenizer:
 
     With ``languages``, one tag per language is appended after the vocabulary and each transcript (each segment
     of a mixed piece) starts with its language's tag; ``segments`` recovers them from a decoded sequence.
+    With ``extra_chars``, characters the SentencePiece model lacks (it encodes them as ``<unk>``; w2v-bert-v6's
+    has no ё) get one output each, after the tags.
     """
 
-    def __init__(self, model: str, languages=()):
+    def __init__(self, model: str, languages=(), extra_chars=()):
         self.sp = spm.SentencePieceProcessor(model_file=model)
         if self.sp.pad_id() != 0:
             raise ValueError("expects <pad> at id 0, used as the CTC blank")
@@ -248,11 +250,34 @@ class PretrainedSPTokenizer:
         self.languages = list(languages)
         self.tag_id = {lang: n + k for k, lang in enumerate(self.languages)}
         self.id_lang = {i: lang for lang, i in self.tag_id.items()}
-        self.vocab_size = n + len(self.languages)
+        self.extra_id = {c: n + len(self.languages) + k for k, c in enumerate(extra_chars)}
+        self.id_extra = {i: c for c, i in self.extra_id.items()}
+        self.vocab_size = n + len(self.languages) + len(self.extra_id)
 
     def encode(self, text, language=None):
-        ids = self.sp.encode(clean_target(text))
+        text = clean_target(text)
+        if not self.extra_id:
+            ids = self.sp.encode(text)
+        else:
+            ids = []
+            for piece in self.sp.encode(text, return_type="proto").pieces:
+                if piece.id != self.sp.unk_id():
+                    ids.append(piece.id)
+                    continue
+                for c in piece.surface:  # an <unk> may cover several characters
+                    i = self.extra_id.get(c, self.sp.unk_id())
+                    if not (i == self.sp.unk_id() and ids and ids[-1] == i):
+                        ids.append(i)
         return [self.tag_id[language], *ids] if self.languages else ids
+
+    def _decode(self, ids) -> str:
+        if not any(i in self.id_extra for i in ids):
+            return self.sp.decode(ids)
+        unk = self.sp.unk_id()
+        text = "".join(
+            self.id_extra[i] if i in self.id_extra else " \u2047 " if i == unk else self.sp.id_to_piece(i) for i in ids
+        )
+        return " ".join(text.replace("\u2581", " ").split())
 
     def segments(self, ids) -> list[tuple[str | None, str]]:
         """[(language or None before any tag, text)], one entry per tag in the hypothesis."""
@@ -264,7 +289,7 @@ class PretrainedSPTokenizer:
                 out[-1][1].append(i)
         if not out[0][1] and len(out) > 1:
             out.pop(0)
-        return [(lang, self.sp.decode(p).strip()) for lang, p in out]
+        return [(lang, self._decode(p).strip()) for lang, p in out]
 
     def decode(self, ids):
         return " ".join(t for _, t in self.segments(ids) if t)

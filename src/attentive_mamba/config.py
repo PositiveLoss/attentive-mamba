@@ -68,6 +68,7 @@ class DataConfig:
     tokenizer: str = "bpe"  # (A8) bpe | char | pretrained (SentencePiece model at tokenizer_model, used as is)
     tokenizer_model: str | None = None
     languages: list[str] = dc.field(default_factory=list)  # pretrained only: one tag token per language
+    extra_chars: list[str] = dc.field(default_factory=list)  # pretrained only: outputs for characters it lacks (ё)
     vocab_size: int = 256
     min_seconds: float = 1.0
     max_seconds: float = 17.0
@@ -102,6 +103,7 @@ class TrainConfig:  # (A7) nothing here is reported by the paper
     save_every: int = 1000
     valid_every_epochs: int = 1
     init_from: str | None = None  # model weights to start from (not optimizer state); ignored when resuming
+    init_new_outputs_from: int = 1  # an output layer grown by extra_chars starts its new rows as this one (<unk>)
     sorted_epochs: int = 0  # SortaGrad: the first epochs go from short to long batches, unshuffled
     max_steps: int | None = None  # stop early without changing the LR schedule
     select_metric: str | None = None  # best.pt by this valid metric, e.g. "fleurs-dev/uk/wer"; None = first split's wer

@@ -29,7 +29,8 @@ def language_runs(
 ) -> list[Run]:
     """(frames, n_pieces + len(langs)) log-probs -> runs covering all frames."""
     best = log_probs.argmax(-1)
-    marks = [(int(t), int(best[t]) - n_pieces) for t in np.flatnonzero(best >= n_pieces)]
+    is_tag = (best >= n_pieces) & (best < n_pieces + len(langs))  # outputs after the tags: extra characters
+    marks = [(int(t), int(best[t]) - n_pieces) for t in np.flatnonzero(is_tag)]
     if threshold is not None:
         p = np.exp(log_probs[:, n_pieces : n_pieces + len(langs)])
         for k in range(len(langs)):

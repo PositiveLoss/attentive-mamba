@@ -69,13 +69,20 @@ def main():
     run = Path(a.run)
     dirs = dict(x.split("=", 1) for x in a.lm_dirs)
     weights = {k: tuple(map(float, v.split(","))) for k, v in (x.split("=", 1) for x in a.weights)}
-    for lang, d in dirs.items():
-        al, be = weights[lang]
-        _dec[lang] = LmDecoder(W2V / "tokenizer.model", d, alpha=al, beta=be, beam=a.beam)
-
     ck = torch.load(run / a.ckpt, map_location="cpu", weights_only=True)
     cfg = Config.from_dict(ck["config"])
     tok = build_tokenizer(cfg, run, None)
+    for lang, d in dirs.items():
+        al, be = weights[lang]
+        _dec[lang] = LmDecoder(
+            W2V / "tokenizer.model",
+            d,
+            alpha=al,
+            beta=be,
+            beam=a.beam,
+            n_tags=len(cfg.data.languages),
+            extra_chars=cfg.data.extra_chars,
+        )
     model = CTCModel(cfg, tok.vocab_size)
     model.load_state_dict(ck["model"])
     model.cuda().eval()

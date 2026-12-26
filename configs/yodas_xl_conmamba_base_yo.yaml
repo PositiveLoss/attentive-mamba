@@ -1,0 +1,51 @@
+# The base_cs model (configs/yodas_xl_conmamba_base_cs.yaml, its best.pt; experiments/run_yo.sh falls back to
+# base_clean if base_cs is worse on FLEURS test) with outputs for ё and Ё: the w2v-bert-v6 tokenizer has no piece
+# for them, so the training text had <unk> there and the model wrote "приш ⁇ л". Two outputs are added after the
+# language tags (ids 1804, 1805), initialised from <unk>, and the model is fine-tuned on the same data and settings
+# as base_cs, 1 epoch.
+model:
+  architecture: conformer
+  conformer_mixer: attentive_mamba
+  d_model: 768
+  n_layers: 6
+  ffn_mult: 4
+  conv_kernel: 31
+  conv_norm: layernorm
+  d_state: 64
+  expand: 2
+  attention_window: 4
+  norm: layernorm
+  dropout: 0.1
+audio:
+  feature_type: log_mel
+  n_mels: 80
+  subsampling: conv2d_4x
+  time_mask_ref_seconds: 30.0
+data:
+  root: /home/yehor/data/yodas-xl
+  train: [clean/train, clean/train-radiofree, clean/train-voxpopuli, clean/train-ruls, clean/train-cv-ru,
+    clean/train-cv-uk, clean/train-voa, clean/train-broadcast, clean/train-cv-en]
+  valid: [fleurs-dev, dev]
+  valid_codeswitch: dev
+  valid_codeswitch_pause: true
+  tokenizer: pretrained
+  tokenizer_model: /data/tokenizers/w2v-bert-v6/tokenizer.model
+  languages: [uk, ru, en]
+  extra_chars: [ё, Ё]
+  min_seconds: 0.5
+  max_seconds: 30.0
+  codeswitch_prob: 0.3
+  codeswitch_gap_max: 2.0
+  codeswitch_max_seconds: 30.0
+  concat_prob: 0.05
+  concat_max_seconds: 300.0
+  num_workers: 8
+train:
+  epochs: 1
+  batch_seconds: 600
+  lr: 5.0e-5
+  warmup_steps: 300
+  valid_every_epochs: 1
+  save_every: 1000
+  select_metric: fleurs-dev/uk/wer
+  init_from: runs/yodas_xl_conmamba/base_cs/best.pt
