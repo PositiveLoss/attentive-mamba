@@ -56,7 +56,7 @@ def test_tags_roundtrip_and_dataset_tokens():
     item = dict(
         id="a+b", paths=[], text="", segments=[dict(text="Привіт", language="uk"), dict(text="Hi", language="en")]
     )
-    t = SpeechDataset("/", [item], tok).tokens[0]
+    t = SpeechDataset("/", [item], tok).target(0).tolist()
     assert t[0] == 1801 and 1803 in t
     assert [lang for lang, _ in tok.segments(t)] == ["uk", "en"] and tok.decode(t) == "Привіт Hi"
     assert tok.segments([*tok.sp.encode("Hi")]) == [(None, "Hi")]

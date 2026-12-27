@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import gc
 import json
 import math
 import os
@@ -221,6 +222,10 @@ def main():
         )
         for s, ds in valid_sets.items()
     }
+    # The forked loader workers inherit millions of manifest objects; frozen, the cyclic GC of a
+    # worker never walks them, so it never writes their pages and they stay shared.
+    gc.collect()
+    gc.freeze()
     select = t.select_metric or f"{valid_names[0]}/wer"
 
     def validate():

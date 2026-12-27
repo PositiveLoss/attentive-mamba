@@ -300,28 +300,43 @@ class PretrainedSPTokenizer:
 
 
 class SpeechDataset(Dataset):
+    """Audio and targets of ``items``, kept in flat numpy arrays for the loader workers.
+
+    Workers are forked: reading Python objects of a list of millions of items writes their
+    reference counts and copies the pages into every worker, so RAM grows until the OOM killer.
+    ``items`` stays for scoring, but ``__getitem__`` reads only the arrays.
+    """
+
     def __init__(self, root, items, tokenizer):
         self.root, self.items = Path(root), items
-        self.tokens = [
+        tokens = [
             [t for seg in i.get("segments", [i]) for t in tokenizer.encode(seg["text"], seg.get("language"))]
             for i in items
         ]
+        self._tok = np.fromiter((t for ts in tokens for t in ts), np.int32)
+        self._tok_off = np.cumsum([0, *map(len, tokens)], dtype=np.int64)
+        specs = [json.dumps(dict(paths=i.get("paths", [i.get("path")]), gaps=i.get("gaps"))).encode() for i in items]
+        self._spec = np.frombuffer(b"".join(specs), np.uint8)
+        self._spec_off = np.cumsum([0, *map(len, specs)], dtype=np.int64)
 
     def __len__(self):
-        return len(self.items)
+        return len(self._tok_off) - 1
+
+    def target(self, i):
+        return self._tok[self._tok_off[i] : self._tok_off[i + 1]]
 
     def __getitem__(self, i):
-        it = self.items[i]
-        parts = [sf.read(str(self.root / p), dtype="float32")[0] for p in it.get("paths", [it.get("path")])]
-        if "gaps" in it:  # pauses of weak noise between the languages of a mixed piece (mix_languages)
+        spec = json.loads(self._spec[self._spec_off[i] : self._spec_off[i + 1]].tobytes())
+        parts = [sf.read(str(self.root / p), dtype="float32")[0] for p in spec["paths"]]
+        if spec["gaps"]:  # pauses of weak noise between the languages of a mixed piece (mix_languages)
             rng = np.random.default_rng(i)
             joined = []
-            for (sec, std), part in zip(it["gaps"], parts, strict=True):
+            for (sec, std), part in zip(spec["gaps"], parts, strict=True):
                 if sec > 0:
                     joined.append((rng.standard_normal(int(sec * 16000)) * std).astype(np.float32))
                 joined.append(part)
             parts = joined
-        return i, torch.from_numpy(np.concatenate(parts)), torch.tensor(self.tokens[i])
+        return i, torch.from_numpy(np.concatenate(parts)), torch.from_numpy(self.target(i).astype(np.int64))
 
 
 def collate(batch):
