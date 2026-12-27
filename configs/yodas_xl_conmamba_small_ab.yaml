@@ -1,0 +1,47 @@
+# The 37M Attentive ConMamba of configs/yodas_xl_conmamba_small_extra.yaml (its best.pt, Yehor/conmamba-uk-37m-radiofree
+# v2) continued on the audited 5056 h plus Yehor/audiobooks-xxl-asr (experiments/prepare_audiobooks.py, Parakeet
+# labels, audited by the 107M base_yo model as the other sets were: clean/train-audiobooks). As in base_cs and base_yo:
+# 30% synthetic code-switching with pauses of up to 2 s between the languages, and ё written as е (fold_yo).
+model:
+  architecture: conformer
+  conformer_mixer: attentive_mamba
+  d_model: 448
+  n_layers: 6
+  ffn_mult: 4
+  conv_kernel: 31
+  conv_norm: layernorm
+  d_state: 64
+  expand: 2
+  attention_window: 4
+  norm: layernorm
+  dropout: 0.1
+audio:
+  feature_type: log_mel
+  n_mels: 80
+  subsampling: conv2d_4x
+data:
+  root: /home/yehor/data/yodas-xl
+  train: [clean/train, clean/train-radiofree, clean/train-voxpopuli, clean/train-ruls, clean/train-cv-ru,
+    clean/train-cv-uk, clean/train-voa, clean/train-broadcast, clean/train-cv-en, clean/train-audiobooks]
+  valid: [fleurs-dev, dev]
+  valid_codeswitch: dev
+  valid_codeswitch_pause: true
+  tokenizer: pretrained
+  tokenizer_model: /data/tokenizers/w2v-bert-v6/tokenizer.model
+  languages: [uk, ru, en]
+  fold_yo: true
+  min_seconds: 0.5
+  max_seconds: 30.0
+  codeswitch_prob: 0.3
+  codeswitch_gap_max: 2.0
+  codeswitch_max_seconds: 30.0
+  num_workers: 8
+train:
+  epochs: 2
+  batch_seconds: 600
+  lr: 2.5e-4
+  warmup_steps: 1000
+  init_from: runs/yodas_xl_conmamba/small_extra/best.pt
+  valid_every_epochs: 1
+  save_every: 1000
+  select_metric: fleurs-dev/uk/wer

@@ -150,7 +150,10 @@ def evaluate(model, loader, dataset, tokenizer, amp, device, hyp_path=None) -> d
 
 def save(path, **state):
     tmp = path.with_suffix(".tmp")
-    torch.save(state, tmp)
+    with open(tmp, "wb") as f:
+        torch.save(state, f)
+        f.flush()
+        os.fsync(f.fileno())  # on disk before the rename, so a power cut cannot leave an empty checkpoint
     tmp.rename(path)  # atomic: a kill during saving cannot corrupt the previous checkpoint
 
 
