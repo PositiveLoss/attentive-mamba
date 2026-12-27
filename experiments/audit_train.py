@@ -4,7 +4,7 @@ For each clip (the run's training manifests, same duration filter, no packing or
 greedy hypothesis with language tags, and the CTC loss of the reference transcript per target token (high when the
 transcript and the audio disagree). Rows go to OUT/shard<k>.jsonl; finished ids are skipped on restart.
 
-Usage: audit_train.py RUN_DIR OUT_DIR [--ckpt best.pt] [--shard K --shards N] [--batch-seconds 800]
+Usage: audit_train.py RUN_DIR OUT_DIR [--ckpt best.pt] [--shard K --shards N] [--batch-seconds 800] [--train M ...]
 (one GPU per shard: CUDA_VISIBLE_DEVICES=k)
 """
 
@@ -33,6 +33,7 @@ def main():
     ap.add_argument("--shards", type=int, default=1)
     ap.add_argument("--batch-seconds", type=float, default=800)
     ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--train", nargs="+", default=None, help="manifests to score instead of the run's training sets")
     a = ap.parse_args()
     run, out = Path(a.run), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -45,7 +46,7 @@ def main():
     amp = AMP[cfg.train.precision]
 
     items = []
-    for s in cfg.data.train:
+    for s in a.train or cfg.data.train:
         for i in load_manifest(cfg.data.root, s):
             if cfg.data.min_seconds <= i["seconds"] <= cfg.data.max_seconds:
                 i["set"] = s

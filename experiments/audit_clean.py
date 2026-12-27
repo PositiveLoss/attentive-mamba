@@ -1,7 +1,11 @@
 """Clean training manifests from audit_analyze.py's decisions: drop the clips marked "drop", give the clips marked
 "relabel" their new language, keep everything else as it is (including clips outside the duration filter).
 
-Usage: audit_clean.py AUDIT_DIR DATA_ROOT SPLIT ...   -> DATA_ROOT/clean/<SPLIT>.jsonl and AUDIT_DIR/clean.json
+Usage: audit_clean.py AUDIT_DIR DATA_ROOT SPLIT ... [--drop-heard LABEL:HEARD ...]
+  -> DATA_ROOT/clean/<SPLIT>.jsonl and AUDIT_DIR/clean.json
+--drop-heard ru:uk also drops every clip labelled ru (after relabelling) whose first language tag in the model output
+is uk, however short: on short audiobook clips Parakeet often writes Ukrainian speech in Russian-like words, which
+audit_analyze.py only flags on clips of 20+ characters.
 """
 
 import json
@@ -10,11 +14,21 @@ from pathlib import Path
 
 
 def main():
-    audit, root, splits = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]
+    args = sys.argv[1:]
+    heard = set()
+    while "--drop-heard" in args:
+        k = args.index("--drop-heard")
+        heard.add(tuple(args[k + 1].split(":")))
+        del args[k : k + 2]
+    audit, root, splits = Path(args[0]), Path(args[1]), args[2:]
     decision = {}
     for line in (audit / "scored.jsonl").read_text().splitlines():
         r = json.loads(line)
-        if r["action"] != "keep":
+        first = next((x for x in r["hyp_langs"] if x), None)
+        label = r["new_lang"] if r["action"] == "relabel" else r["lang"]
+        if r["action"] != "drop" and (label, first) in heard:
+            decision[r["id"]] = ("drop", None)
+        elif r["action"] != "keep":
             decision[r["id"]] = (r["action"], r["new_lang"])
     (root / "clean").mkdir(exist_ok=True)
     report = {}
