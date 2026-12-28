@@ -37,6 +37,7 @@ from .data import (
     mix_languages,
     normalize_for_wer,
     pack_consecutive,
+    subsample,
 )
 
 AMP = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": None}
@@ -190,7 +191,7 @@ def main():
     train_items = [
         i
         for s in cfg.data.train
-        for i in load_manifest(cfg.data.root, s)
+        for i in subsample(load_manifest(cfg.data.root, s), cfg.data.train_fraction.get(s, 1.0), t.seed)
         if cfg.data.min_seconds <= i["seconds"] <= cfg.data.max_seconds
     ][: cfg.data.max_train_utts]
     valid_names = [*cfg.data.valid, *([f"{cfg.data.valid_codeswitch}-cs"] if cfg.data.valid_codeswitch else [])]

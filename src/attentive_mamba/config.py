@@ -74,6 +74,9 @@ class DataConfig:
     min_seconds: float = 1.0
     max_seconds: float = 17.0
     max_train_utts: int | None = None
+    # Not in the paper: a part of a training manifest, e.g. {"clean/train-audiobooks": 0.4}: that many of its clips,
+    # picked by the seed once, so a large set does not outweigh the rest.
+    train_fraction: dict[str, float] = dc.field(default_factory=dict)
     max_valid_utts: int | None = None
     # Not in the paper: training pieces made of consecutive utterances of one chapter (see data.pack_consecutive).
     concat_prob: float = 0.0

@@ -25,3 +25,19 @@ grep -q '"kind": "done"' "$R/$name/log.jsonl" 2>/dev/null || \
 [ -f "$R/$name/eval.json" ] || scripts/evaluate.sh "$R/$name" --splits fleurs-test fleurs-dev test test-cs test-cs-pause \
   >> "$R/$name.out" 2>&1 || { echo "FAILED eval $name"; exit 1; }
 echo "finished $name $(date +%T)"
+# small_ab2: one more epoch with 30% of the audiobooks, which small_ab's short Russian clips tagged <uk> asked for
+name=small_ab2
+grep -q '"kind": "done"' "$R/$name/log.jsonl" 2>/dev/null || \
+  scripts/train_ddp.sh configs/yodas_xl_conmamba_small_ab2.yaml "$R/$name" >> "$R/$name.out" 2>&1 || \
+  { echo "FAILED train $name"; exit 1; }
+[ -f "$R/$name/eval.json" ] || scripts/evaluate.sh "$R/$name" --splits fleurs-test fleurs-dev test test-cs test-cs-pause \
+  >> "$R/$name.out" 2>&1 || { echo "FAILED eval $name"; exit 1; }
+echo "finished $name $(date +%T)"
+# small_ab3: and one more with 10%, as small_ab2 still tagged short Russian clips <uk>
+name=small_ab3
+grep -q '"kind": "done"' "$R/$name/log.jsonl" 2>/dev/null || \
+  scripts/train_ddp.sh configs/yodas_xl_conmamba_small_ab3.yaml "$R/$name" >> "$R/$name.out" 2>&1 || \
+  { echo "FAILED train $name"; exit 1; }
+[ -f "$R/$name/eval.json" ] || scripts/evaluate.sh "$R/$name" --splits fleurs-test fleurs-dev test test-cs test-cs-pause \
+  >> "$R/$name.out" 2>&1 || { echo "FAILED eval $name"; exit 1; }
+echo "finished $name $(date +%T)"

@@ -38,6 +38,14 @@ def load_manifest(root: str, split: str) -> list[dict]:
     return [json.loads(x) for x in cache.read_text().splitlines()]
 
 
+def subsample(items: list[dict], fraction: float, seed: int) -> list[dict]:
+    """``fraction`` of ``items`` in their order, the same on every rank for one seed."""
+    if fraction >= 1.0:
+        return items
+    keep = np.random.default_rng(seed).random(len(items)) < fraction
+    return [i for i, k in zip(items, keep, strict=True) if k]
+
+
 def _natural_key(text: str) -> list:
     return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", text)]
 

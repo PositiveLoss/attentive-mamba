@@ -171,3 +171,13 @@ def test_fold_yo_writes_ye():
     plain = PretrainedSPTokenizer(model, ["uk", "ru", "en"])
     assert tok.encode("Всё пришёл, Ёлка", "ru") == plain.encode("Все пришел, Елка", "ru")  # noqa: RUF001
     assert 1 not in tok.encode("Всё пришёл, Ёлка", "ru") and tok.vocab_size == plain.vocab_size
+
+
+def test_subsample_keeps_a_fraction_in_order():
+    from attentive_mamba.data import subsample
+
+    items = [dict(id=str(k)) for k in range(10000)]
+    part = subsample(items, 0.3, seed=0)
+    assert 2800 < len(part) < 3200
+    assert part == subsample(items, 0.3, seed=0) and [int(i["id"]) for i in part] == sorted(int(i["id"]) for i in part)
+    assert subsample(items, 1.0, seed=0) is items
