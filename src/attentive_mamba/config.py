@@ -81,6 +81,7 @@ class DataConfig:
     # Not in the paper: training pieces made of consecutive utterances of one chapter (see data.pack_consecutive).
     concat_prob: float = 0.0
     concat_max_seconds: float = 120.0
+    concat_skip: list[str] = dc.field(default_factory=list)  # training manifests never packed (short shuffled clips)
     # Not in the paper: synthetic code-switching, clips of different languages joined (see data.mix_languages).
     codeswitch_prob: float = 0.0
     codeswitch_max_seconds: float = 30.0

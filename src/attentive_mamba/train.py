@@ -188,12 +188,13 @@ def main():
     # Rank 0 builds cached manifests first so ranks never race on them.
     if ddp and not main_rank:
         dist.barrier()
-    train_items = [
-        i
+    loaded = [
+        (s, i)
         for s in cfg.data.train
         for i in subsample(load_manifest(cfg.data.root, s), cfg.data.train_fraction.get(s, 1.0), t.seed)
         if cfg.data.min_seconds <= i["seconds"] <= cfg.data.max_seconds
     ][: cfg.data.max_train_utts]
+    train_items = [i for _, i in loaded]
     valid_names = [*cfg.data.valid, *([f"{cfg.data.valid_codeswitch}-cs"] if cfg.data.valid_codeswitch else [])]
     if cfg.data.valid_codeswitch and cfg.data.valid_codeswitch_pause:
         valid_names.append(f"{cfg.data.valid_codeswitch}-cs-pause")
@@ -202,7 +203,11 @@ def main():
         dist.barrier()
     tok = build_tokenizer(cfg, out, train_items, rank)
     # Packed after the tokenizer is trained, so the BPE model matches the unpacked runs.
-    train_items = pack_consecutive(train_items, cfg.data.concat_prob, cfg.data.concat_max_seconds, t.seed)
+    skip = set(cfg.data.concat_skip)
+    train_items = pack_consecutive(
+        [i for s, i in loaded if s not in skip], cfg.data.concat_prob, cfg.data.concat_max_seconds, t.seed
+    ) + [i for s, i in loaded if s in skip]
+    del loaded
     train_items = mix_languages(
         train_items, cfg.data.codeswitch_prob, cfg.data.codeswitch_max_seconds, t.seed, cfg.data.codeswitch_gap_max
     )
