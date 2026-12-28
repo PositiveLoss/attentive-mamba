@@ -1,5 +1,5 @@
-# configs/yodas_xl_conmamba_base_ab.yaml's model (its best.pt) for one more epoch with 10% of the audiobook clips and a
-# lower LR, as the 37M small_ab3 that brought its language tags back: Ukrainian is then about 55% of the data.
+# configs/yodas_xl_conmamba_base_ab.yaml's model (its best.pt, epoch 1 of 2) for one epoch with 30% of the audiobook clips,
+# as the 37M small_ab2: the first of two steps that bring the language tags back.
 model:
   architecture: conformer
   conformer_mixer: attentive_mamba
@@ -37,13 +37,13 @@ data:
   concat_prob: 0.05
   concat_max_seconds: 300.0
   concat_skip: [clean/train-audiobooks]  # its clips are short and shuffled within a shard: no long pieces of them
-  train_fraction: {clean/train-audiobooks: 0.1}
+  train_fraction: {clean/train-audiobooks: 0.3}
   num_workers: 8
 train:
   epochs: 1
   batch_seconds: 600
-  lr: 5.0e-5
-  warmup_steps: 300
+  lr: 1.0e-4
+  warmup_steps: 500
   valid_every_epochs: 1
   save_every: 1000
   select_metric: fleurs-dev/uk/wer

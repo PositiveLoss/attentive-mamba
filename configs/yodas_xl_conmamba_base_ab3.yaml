@@ -1,0 +1,50 @@
+# configs/yodas_xl_conmamba_base_ab2.yaml's model (its best.pt) for one more epoch with 10% of the audiobook clips and a
+# lower LR, as the 37M small_ab3 that brought its language tags back: Ukrainian is then about 55% of the data.
+model:
+  architecture: conformer
+  conformer_mixer: attentive_mamba
+  d_model: 768
+  n_layers: 6
+  ffn_mult: 4
+  conv_kernel: 31
+  conv_norm: layernorm
+  d_state: 64
+  expand: 2
+  attention_window: 4
+  norm: layernorm
+  dropout: 0.1
+audio:
+  feature_type: log_mel
+  n_mels: 80
+  subsampling: conv2d_4x
+  time_mask_ref_seconds: 30.0
+data:
+  root: /home/yehor/data/yodas-xl
+  train: [clean/train, clean/train-radiofree, clean/train-voxpopuli, clean/train-ruls, clean/train-cv-ru,
+    clean/train-cv-uk, clean/train-voa, clean/train-broadcast, clean/train-cv-en, clean/train-audiobooks]
+  valid: [fleurs-dev, dev]
+  valid_codeswitch: dev
+  valid_codeswitch_pause: true
+  tokenizer: pretrained
+  tokenizer_model: /data/tokenizers/w2v-bert-v6/tokenizer.model
+  languages: [uk, ru, en]
+  fold_yo: true
+  min_seconds: 0.5
+  max_seconds: 30.0
+  codeswitch_prob: 0.3
+  codeswitch_gap_max: 2.0
+  codeswitch_max_seconds: 30.0
+  concat_prob: 0.05
+  concat_max_seconds: 300.0
+  concat_skip: [clean/train-audiobooks]  # its clips are short and shuffled within a shard: no long pieces of them
+  train_fraction: {clean/train-audiobooks: 0.1}
+  num_workers: 8
+train:
+  epochs: 1
+  batch_seconds: 600
+  lr: 5.0e-5
+  warmup_steps: 300
+  valid_every_epochs: 1
+  save_every: 1000
+  select_metric: fleurs-dev/uk/wer
+  init_from: runs/yodas_xl_conmamba/base_ab2/best.pt
