@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The 107M base_yo continued on the audited 5056 h plus audiobooks-xxl-asr: base_ab (half the audiobooks, stopped after
 # epoch 1 of 2 as its language tags fell), then base_ab2 (1 epoch, 30% of them) and base_ab3 (1 epoch, 10%).
+# base_ab4 (STAGES=base_ab4) is base_ab3 trained 8 more epochs on the same mix.
 # Each stage resumes or is skipped when done, so it can simply run again.
 set -uo pipefail
 cd "$(dirname "$0")/.."
