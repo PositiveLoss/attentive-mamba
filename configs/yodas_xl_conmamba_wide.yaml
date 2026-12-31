@@ -1,7 +1,9 @@
 # A wider Attentive ConMamba (d_model 1024, 190M parameters) trained from scratch on the mix of
-# configs/yodas_xl_conmamba_base_ab4.yaml (10% of the audiobook clips), for 10 epochs. clean/train-cv-uk is replaced by
+# configs/yodas_xl_conmamba_base_ab4.yaml (10% of the audiobook clips). clean/train-cv-uk is replaced by
 # train-cv-uk-nocv10 (experiments/drop_test_sentences.py: 8970 clips, 12.5 h, whose sentence is in the Common Voice 10
-# uk test), so that test stays unseen.
+# uk test), so that test stays unseen. First 3 epochs without long packed pieces and with fewer code-switched ones:
+# with them from the start CTC never left the all-blank plateau (loss 5.4 and WER 100% after 2 epochs). Then
+# configs/yodas_xl_conmamba_wide2.yaml.
 model:
   architecture: conformer
   conformer_mixer: attentive_mamba
@@ -33,16 +35,16 @@ data:
   fold_yo: true
   min_seconds: 0.5
   max_seconds: 30.0
-  codeswitch_prob: 0.3
+  codeswitch_prob: 0.1
   codeswitch_gap_max: 2.0
   codeswitch_max_seconds: 30.0
-  concat_prob: 0.05
+  concat_prob: 0.0
   concat_max_seconds: 300.0
   concat_skip: [clean/train-audiobooks]  # its clips are short and shuffled within a shard: no long pieces of them
   train_fraction: {clean/train-audiobooks: 0.1}
   num_workers: 8
 train:
-  epochs: 10
+  epochs: 3
   batch_seconds: 600
   lr: 4.0e-4
   warmup_steps: 2000
